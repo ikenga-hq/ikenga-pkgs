@@ -23,6 +23,7 @@ Project folder (B and C; on A the same paths are asset names):
 <project>/
   akuko.json                 project, stages, units, ledger, budget
   decisions.jsonl            decisions from local / Ikenga views (WP-07a)
+  metrics.jsonl              append-only project metrics; production-report.html is its report
   script/   source.md · screenplay.fountain · *.tagged.* (shot-tagged copies, derived)
   bible/    characters/<id>/refs/*  locations/<id>/refs/*  style/
   board/    panels/<shot>-<stage>.{svg,png} · beatboards/*.{html,svg}

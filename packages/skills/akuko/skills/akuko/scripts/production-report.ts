@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 // akuko — one-page production report from a project's metrics.
 //
-//   node --experimental-strip-types scripts/production-report.ts --project <dir> [--out <file.html>] [--json]
+//   node --experimental-strip-types scripts/production-report.ts --project <dir> [--out <file.html>] [--host A|B|C] [--json]
 //
 // Reads <dir>/akuko.json and <dir>/metrics.jsonl, first bringing the metrics up to
 // date from the ledger, the folded decisions and the stage states (best effort: a
@@ -20,11 +20,11 @@ const fixed = (n: number | null, d = 2): string => (n === null ? 'n/a' : n.toFix
 
 /** The report page: self-contained HTML, no scripts, no external requests. */
 export function renderReport(s: MetricsSummary, meta: { title: string; currency: string; cap: number | null }): string {
-  const stageRows = s.stages.map((r) => `<tr><td>${esc(r.stage)}</td><td class="n">${fixed(r.hours)}</td><td class="n">${r.runs}</td><td>${r.open ? 'open' : 'closed'}</td></tr>`).join('');
+  const stageRows = s.stages.map((r) => `<tr><td>${esc(r.stage)}</td><td class="n">${r.before_metrics ? 'n/a' : fixed(r.hours)}</td><td class="n">${r.runs}</td><td>${r.before_metrics ? 'before metrics' : r.open ? 'open' : 'closed'}</td></tr>`).join('');
   const unitRows = s.units.map((u) => `<tr><td>${esc(u.unit)}</td><td class="n">${u.rounds}</td><td class="n">${u.revisions}</td><td>${u.approved ? 'approved' : 'waiting'}</td></tr>`).join('');
   const renderRows = s.renders.map((r) => `<tr><td>${esc(r.what)}</td><td class="n">${r.count}</td><td class="n">${fixed(r.seconds, 1)}</td></tr>`).join('');
   return `<!doctype html>
-<html lang="en"><head><meta charset="utf-8"><title>${esc(meta.title)} — production report</title>
+<html lang="en"><head><meta charset="utf-8"><title>${esc(meta.title)} - production report</title>
 <style>
 body{font:15px/1.5 system-ui,sans-serif;max-width:52rem;margin:2rem auto;padding:0 1rem;color:#1b1b1b}
 h1{font-size:1.4rem;margin:0}h2{font-size:1.05rem;margin:1.6rem 0 .4rem}p.sub{color:#666;margin:.2rem 0 1rem}
@@ -36,10 +36,10 @@ table{border-collapse:collapse;width:100%}th,td{text-align:left;padding:.3rem .5
 <p class="sub">Production report${s.as_of ? `, as of ${esc(s.as_of)}` : ''}. Roles only; no personal data.</p>
 <div class="tiles">
 <div class="tile"><b>${money(s.usd_per_finished_minute, meta.currency)}</b><span>cost per finished minute</span></div>
-<div class="tile"><b>${money(s.total_usd, meta.currency)}</b><span>paid spend${meta.cap !== null ? ` of ${money(meta.cap, meta.currency)} cap` : ''}</span></div>
+<div class="tile"><b>${money(s.total_usd, meta.currency)}</b><span>committed spend (incl. failed calls)${meta.cap !== null ? ` of ${money(meta.cap, meta.currency)} cap` : ''}</span></div>
 <div class="tile"><b>${fixed(s.finished_minutes)}</b><span>finished minutes</span></div>
 <div class="tile"><b>${fixed(s.avg_rounds)}</b><span>review rounds per unit</span></div>
-<div class="tile"><b>${s.regenerations}</b><span>regenerations</span></div>
+<div class="tile"><b>${s.regenerations}</b><span>regenerations (calls beyond the first per unit)</span></div>
 <div class="tile"><b>${s.cap_hits}</b><span>cap hits</span></div>
 </div>
 <h2>Hours per stage</h2>
@@ -60,11 +60,12 @@ export async function main(argv: string[]): Promise<number> {
     if (a.startsWith('--')) opt[a.slice(2)] = a === '--json' ? 'true' : argv[++i] ?? '';
   }
   const dir = opt.project;
-  if (!dir) { console.error('usage: production-report.ts --project <dir> [--out <file.html>] [--json]'); return 2; }
+  if (!dir) { console.error('usage: production-report.ts --project <dir> [--out <file.html>] [--host A|B|C] [--json]'); return 2; }
   const project: AkukoProject = AkukoProjectSchema.parse(JSON.parse(readFileSync(join(dir, 'akuko.json'), 'utf8')));
-  await syncMetrics(dir, project); // best effort; a read-only file leaves the report to the merge below
+  const host = (['A', 'B', 'C'].includes(opt.host ?? '') ? opt.host : 'B') as 'A' | 'B' | 'C';
+  await syncMetrics(dir, project, { host }); // best effort; a read-only file leaves the report to the merge below
   const { events } = await readMetrics(dir);
-  const merged = [...events, ...missingEvents(project, events)]; // covers a metrics file that could not be written
+  const merged = [...events, ...missingEvents(project, events, { host })]; // covers a metrics file that could not be written
   const summary = summarize(merged, { finishedSeconds: finishedSeconds(project) });
   const out = resolve(opt.out ?? join(dir, 'production-report.html'));
   writeFileSync(out, renderReport(summary, { title: project.project.title ?? 'Project', currency: project.budget?.currency ?? 'USD', cap: project.budget?.cap ?? null }));

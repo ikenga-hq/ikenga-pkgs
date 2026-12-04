@@ -12,7 +12,7 @@ import { tinyProject } from '../providers/__fixtures__/fake-host.ts';
 import { serializeProject } from '../hosts/local.ts';
 import { main as report } from '../scripts/production-report.ts';
 import {
-  METRICS_FILE, appendMetrics, decisionEvents, finishedSeconds, isMetricEvent, missingEvents, parseMetrics,
+  METRICS_FILE, appendMetrics, decisionEvents, eventKey, finishedSeconds, isMetricEvent, missingEvents, parseMetrics,
   readMetrics, spendEvents, stageEvents, summarize, syncMetrics, type MetricEvent,
 } from './metrics.ts';
 
@@ -26,12 +26,18 @@ const entry = (id: string, unit: string, ts: string, actual: number, status: 'do
 const dec = (action: string, unit: string, time: string, extra: Record<string, unknown> = {}): Decision =>
   ({ id: randomUUID(), action, unit, stage: 'sketch', by: 'you', at: at(time), view: 'default-board@0.1', ...(action === 'request-changes' ? { text: 'again' } : {}), ...extra }) as Decision;
 
-/** 20 s + 40 s of approved shots = 1 finished minute; 0.90 spent over 4 paid calls (1 retry, 1 failure), cap 0.90. */
+/** 20 s + 40 s of finished shots = 1 finished minute; 0.90 spent over 4 paid calls (2 regenerations: a re-render and a retry), cap 0.90. */
 function fixture(): AkukoProject {
   const base = tinyProject();
   return AkukoProjectSchema.parse({
     ...base,
     shots: base.shots.map((s, i) => ({ ...s, duration_s: i === 0 ? 20 : 40 })),
+    assets: [
+      ...base.assets,
+      { id: 'sc1_sh1_keyframe', stage: 'keyframes', status: 'approved', kind: 'keyframe', owner: 'sc1_sh1' },
+      { id: 'sc1_sh2_keyframe', stage: 'keyframes', status: 'approved', kind: 'keyframe', owner: 'sc1_sh2' },
+      { id: 'sc1_sh2_clip', stage: 'motion', status: 'approved', kind: 'clip', owner: 'sc1_sh2' },
+    ],
     budget: { cap: 0.9, currency: 'USD', spent: 0.8 },
     ledger: [
       entry('job1.sc1_sh1.1', 'sc1_sh1', at('10:00'), 0.3),
@@ -89,21 +95,86 @@ describe('derived events', () => {
     ]);
   });
 
-  it('leaves out an undone decision and one folding refused', () => {
+  it('leaves out a decision folding refused, and marks an undone one retracted', () => {
     const p = fixture();
     const a = dec('approve', 'sc1_sh2', '13:00');
     const refused = dec('approve', 'sc1_sh2', '13:10');
     p.decisions.push(a, dec('undo', 'sc1_sh2', '13:05', { undoes: a.id }), refused);
     p.shots[1]!.comments.push({ ts: at('13:10'), stage: 'sketch', author: 'agent', text: 'Not applied: not from a person', decision: refused.id });
     const extra = decisionEvents(p).filter((e) => e.kind === 'decision' && e.unit === 'sc1_sh2');
-    assert.equal(extra.length, 1, 'only the original approve remains');
+    assert.equal(extra.length, 2, 'the original approve and the one later undone; the refused one is gone');
+    assert.deepEqual(decisionEvents(p).filter((e) => e.kind === 'decision-undone').map((e) => e.kind === 'decision-undone' && e.id), [a.id]);
+    assert.equal(summarize(decisionEvents(p)).units.find((u) => u.unit === 'sc1_sh2')!.rounds, 1);
+  });
+
+  it('closes a run left open when the stage goes back to locked', () => {
+    const open: MetricEvent[] = [{ t: at('09:00'), kind: 'stage-start', stage: 'keyframes', host: 'B' }];
+    const p = { ...fixture(), stages: { ...defaultStages(), keyframes: { state: 'locked' as const } } };
+    assert.deepEqual(stageEvents(p, open, 'B', at('10:00')), [{ t: at('10:00'), kind: 'stage-end', stage: 'keyframes', host: 'B' }]);
+  });
+
+  it('shows a stage first seen already approved as before metrics, not 0 h', () => {
+    const p = { ...fixture(), stages: { ...defaultStages(), sketch: { state: 'approved' as const } } };
+    const s = summarize(stageEvents(p, [], 'B', at('14:00')));
+    assert.deepEqual(s.stages, [{ stage: 'sketch', hours: 0, runs: 0, open: false, before_metrics: true }]);
   });
 
   it('opens and closes stage runs from stage states, once', () => {
     const p = { ...fixture(), stages: { ...defaultStages(), sketch: { state: 'approved' as const }, keyframes: { state: 'in-review' as const } } };
     const first = stageEvents(p, [], 'B', at('14:00'));
-    assert.deepEqual(first.map((e) => e.kind === 'stage-start' || e.kind === 'stage-end' ? `${e.kind}:${e.stage}` : ''), ['stage-start:sketch', 'stage-end:sketch', 'stage-start:keyframes']);
+    assert.deepEqual(first.map((e) => e.kind === 'stage-start' || e.kind === 'stage-end' ? `${e.kind}:${e.stage}` : ''), ['stage-end:sketch', 'stage-start:keyframes'], 'a stage first seen approved has no start');
     assert.deepEqual(stageEvents(p, first, 'B', at('15:00')), []);
+  });
+});
+
+describe('decision events stay right across syncs', () => {
+  const base = tinyProject();
+  const proj = (decisions: Decision[]) => AkukoProjectSchema.parse({ ...base, decisions });
+  const sync = (p: AkukoProject, log: MetricEvent[], now: string) => [...log, ...missingEvents(p, log, { now })];
+
+  it('a late-arriving earlier send-back is not recorded twice', () => {
+    const late = dec('request-changes', 'sc1_sh2', '11:00');
+    const on = dec('request-changes', 'sc1_sh2', '12:00');
+    let log = sync(proj([on]), [], at('12:01'));
+    log = sync(proj([on, late]), log, at('12:02'));
+    assert.equal(log.filter((e) => e.kind === 'decision').length, 2);
+    const u = summarize(log).units.find((x) => x.unit === 'sc1_sh2')!;
+    assert.equal(u.revisions, 2);
+    assert.equal(u.rounds, 2);
+  });
+
+  it('an undo folded in a later sync retracts the decision', () => {
+    const approve = dec('approve', 'sc1_sh1', '12:00');
+    let log = sync(proj([approve]), [], at('12:01'));
+    assert.equal(summarize(log).units[0]!.approved, true);
+    log = sync(proj([approve, dec('undo', 'sc1_sh1', '12:30', { undoes: approve.id })]), log, at('12:31'));
+    assert.equal(summarize(log).units.length, 0, 'the undone approve no longer counts');
+  });
+
+  it('numbers rounds again after an undo: the undone send-back is not a round', () => {
+    const d1 = dec('request-changes', 'sc1_sh1', '12:00');
+    let log = sync(proj([d1]), [], at('12:01'));
+    log = sync(proj([d1, dec('undo', 'sc1_sh1', '12:30', { undoes: d1.id }), dec('request-changes', 'sc1_sh1', '13:00')]), log, at('13:01'));
+    const u = summarize(log).units.find((x) => x.unit === 'sc1_sh1')!;
+    assert.equal(u.revisions, 1);
+    assert.equal(u.rounds, 1);
+  });
+
+  it('ledger entries without an id do not collapse into one spend event', () => {
+    const e = (ts: string) => ({ ts, provider: 'p', unit: 'sc1_sh1', job: 'j', estimate: 0.1, actual: 0.1, status: 'done' as const });
+    const p = AkukoProjectSchema.parse({ ...base, budget: { cap: 5, currency: 'USD', spent: 0.2 }, ledger: [e(at('10:00')), e(at('10:00'))] });
+    assert.equal(new Set(spendEvents(p).map(eventKey)).size, 2);
+  });
+});
+
+describe('finished seconds', () => {
+  it('counts a shot only when its final picture is approved (clip for a clip shot, else key frame)', () => {
+    assert.equal(finishedSeconds(fixture()), 60);
+    const p = fixture();
+    p.assets.find((a) => a.id === 'sc1_sh2_clip')!.status = 'pending-review';
+    assert.equal(finishedSeconds(p), 20, 'sc1_sh2 has a clip that is not approved, so its approved key frame is not enough');
+    const sketchOnly = tinyProject({ shots: tinyProject().shots.map((s) => ({ ...s, duration_s: 30 })) });
+    assert.equal(finishedSeconds(sketchOnly), null, 'approved sketches alone are not a finished film');
   });
 });
 
@@ -129,13 +200,17 @@ describe('summary matches a hand count', () => {
   });
   it('regenerations and cap hits', () => {
     assert.equal(s.spend_events, 4);
-    assert.equal(s.regenerations, 1);
+    assert.equal(s.regenerations, 2, '4 calls for 2 units');
     assert.equal(s.cap_hits, 1);
   });
   it('uses an export render when the project has no shot lengths', () => {
     const r = summarize([{ t: at('10:00'), kind: 'render', what: 'export', seconds: 120 }, { t: at('10:01'), kind: 'spend', job: 'x.u.1', usd: 3, capped: false }]);
     assert.equal(r.finished_minutes, 2);
     assert.equal(r.usd_per_finished_minute, 1.5);
+  });
+  it('prefers the latest export render over the shots', () => {
+    const r = summarize([{ t: at('10:00'), kind: 'render', what: 'export', seconds: 120 }], { finishedSeconds: 60 });
+    assert.equal(r.finished_minutes, 2);
   });
 });
 
@@ -190,7 +265,7 @@ describe('production report', () => {
     const html = readFileSync(out, 'utf8');
     assert.match(html, /0\.90 USD<\/b><span>cost per finished minute/);
     assert.match(html, /1\.67<\/b><span>review rounds per unit/);
-    assert.match(html, /<b>1<\/b><span>regenerations/);
+    assert.match(html, /<b>2<\/b><span>regenerations/);
     assert.match(html, /<b>1<\/b><span>cap hits/);
     assert.doesNotMatch(html, /<script|https?:\/\//);
     assert.doesNotMatch(html, /you</, 'no person identifiers: roles only');

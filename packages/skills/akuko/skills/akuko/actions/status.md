@@ -46,7 +46,7 @@ Detect the host, read the project with `readState()` (on A: ArtifactData `get` `
 
 Only when the person asks "how much will it cost" or "what is left to spend": run `../setup/estimate.ts` (see `./setup.md` §Whole-film estimate) and report its low / likely / high exactly, with its warnings. It is free and read-only.
 
-## `status --report` � the production report
+## `status --report` — the production report
 
 Hosts B and C only (it needs the project folder; on host A say it isn't available there). Run:
 
@@ -58,8 +58,10 @@ It brings `<folder>/metrics.jsonl` up to date from the spend ledger, the folded 
 
 - `metrics.jsonl` is append-only, one event per line (`../lib/metrics.ts`): stage start and end, decisions with their round, spend, renders. It holds a unit id, a verdict and a round, never a person's name. It stays out of `akuko.json`.
 - Writing metrics never blocks or fails an action. If the file can't be written (read-only, locked), the report is still produced from the project and you say the log wasn't updated.
-- `decisions/cli.ts fold` also syncs metrics after a fold. To log something no ledger or fold implies (a cap refusal, a render's length): `node --experimental-strip-types ../lib/metrics.ts record <folder> spend --job <id> --usd 0 --capped` (or `render --what roughcut|preview|export --seconds <n>`).
-- Finished minutes come from the approved shots' lengths, else the latest `export` render.
+- `decisions/cli.ts fold` (not `fold-file`) also syncs metrics after a fold. To log something no ledger or fold implies (a cap refusal, a render's length): `node --experimental-strip-types ../lib/metrics.ts record <folder> spend --job <id> --usd 0 --capped` (or `render --what roughcut|preview|export --seconds <n>`).
+- Finished minutes: the latest `export` render when there is one; otherwise the shots whose final picture is approved (`<shot>_clip` for a shot with a clip unit, else `<shot>_keyframe`), by their lengths. A shot's own approval is its sketch, not a finished picture.
+- Regenerations are provider calls beyond the first for the same unit and stage (retries, and re-renders after a send-back under a new job). Spend is committed spend, failed calls included. A stage first seen already approved shows "before metrics", not 0 hours.
+- Pass `--host A|B|C` to record the host on stage events (default B).
 
 ## Rules it inherits
 
