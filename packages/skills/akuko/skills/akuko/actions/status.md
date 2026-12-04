@@ -22,7 +22,7 @@ requires_capabilities:
 
 **Reads first**: `../lib/state.md`, `../lib/hosts.md`.
 
-Read-only: it never writes `akuko.json` and never folds (folding writes; `review` and the producing actions do it).
+Read-only: it never writes `akuko.json` and never folds (folding writes; `review` and the producing actions do it). The one exception is `--report`, which writes a report file and appends to `metrics.jsonl` (below), never to `akuko.json`.
 
 ## What it reports
 
@@ -45,6 +45,21 @@ Detect the host, read the project with `readState()` (on A: ArtifactData `get` `
 6. **Next step**: the first of: review the waiting units, decide the spend, run `/akuko review` for unfolded decisions, revise what was sent back, or the next stage's action.
 
 Only when the person asks "how much will it cost" or "what is left to spend": run `../setup/estimate.ts` (see `./setup.md` Â§Whole-film estimate) and report its low / likely / high exactly, with its warnings. It is free and read-only.
+
+## `status --report` — the production report
+
+Hosts B and C only (it needs the project folder; on host A say it isn't available there). Run:
+
+```
+node --experimental-strip-types ../scripts/production-report.ts --project <folder> [--out <file.html>] [--json]
+```
+
+It brings `<folder>/metrics.jsonl` up to date from the spend ledger, the folded decisions and the stage states, then writes a one-page `production-report.html` beside `akuko.json`: **cost per finished minute**, hours per stage, review rounds per unit, regenerations and cap hits. Say the file's path and read out the tiles; never retype numbers from memory.
+
+- `metrics.jsonl` is append-only, one event per line (`../lib/metrics.ts`): stage start and end, decisions with their round, spend, renders. It holds a unit id, a verdict and a round, never a person's name. It stays out of `akuko.json`.
+- Writing metrics never blocks or fails an action. If the file can't be written (read-only, locked), the report is still produced from the project and you say the log wasn't updated.
+- `decisions/cli.ts fold` also syncs metrics after a fold. To log something no ledger or fold implies (a cap refusal, a render's length): `node --experimental-strip-types ../lib/metrics.ts record <folder> spend --job <id> --usd 0 --capped` (or `render --what roughcut|preview|export --seconds <n>`).
+- Finished minutes come from the approved shots' lengths, else the latest `export` render.
 
 ## Rules it inherits
 
