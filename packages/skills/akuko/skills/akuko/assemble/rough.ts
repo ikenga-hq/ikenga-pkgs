@@ -776,7 +776,12 @@ export async function renderRough(plan: RoughPlan, o: RenderRoughOptions): Promi
     }
     if (o.partsDir) {
       const keep = new Set(parts.map((x) => basename(x)));
-      for (const f of await readdir(o.partsDir)) if ((f.endsWith('.mp4') || f.endsWith('.partial')) && !keep.has(f)) await rm(join(o.partsDir, f), { force: true });
+      // A `.partial` is pruned only once it is an hour old: a newer one may be another render's copy in flight.
+      const hourAgo = Date.now() - 3600_000;
+      for (const f of await readdir(o.partsDir)) {
+        const stale = f.endsWith('.partial') && (await stat(join(o.partsDir, f)).then((x) => x.mtimeMs < hourAgo, () => false));
+        if ((f.endsWith('.mp4') && !keep.has(f)) || stale) await rm(join(o.partsDir, f), { force: true });
+      }
     }
     const list = join(work, 'list.txt');
     await writeFile(list, parts.map((f) => `file '${f.replace(/\\/g, '/').replace(/'/g, "'\\''")}'`).join('\n') + '\n');
@@ -836,7 +841,8 @@ export async function renderRough(plan: RoughPlan, o: RenderRoughOptions): Promi
 // Picture lock is a person's `note` on the approved rough cut, in the exact words "lock picture" (`lockDecision`),
 // recorded as `lock picture · cut <digest>`. It is in force while the rough cut is approved and still shows that
 // cut. When the cut changes (an approved shot is sent back, replaced or moved) it is no longer in force, and the
-// next `roughcut` or `lock` run writes "Picture lock cleared: …" on the unit (`clearLock`).
+// next `roughcut` or `lock` run writes "Picture lock cleared (lock <decision id>): …" on the unit (`clearLock`), but
+// only when it can read every file the cut is made of: a missing or unreadable file never clears a lock.
 
 export const ROUGHCUT_ID = 'roughcut';
 /** Where the rough cut, its parts and its manifests live, inside the project. */
@@ -961,8 +967,10 @@ export interface RoughCutStatus {
   locked: boolean;
   /** Why a recorded lock is not in force. */
   lockVoid?: string;
-  /** The lock was not in force, but no "Picture lock cleared" comment says so yet (`clearLock` writes it). */
+  /** A lock is not in force, but no "Picture lock cleared" comment says so yet (`clearLock` writes it). */
   clearDue: boolean;
+  /** Every lock with no clear yet that is not in force, and why: `clearLock` clears them all in one pass. */
+  voidLocks: { lock: LockInfo; why: string }[];
   /** Units a send-back is waiting on (`waiting:` tags), with their status now. */
   waiting: { unit: string; status: string }[];
 }
@@ -986,6 +994,7 @@ export function roughCutStatus(p: AkukoProject, digest: string): RoughCutStatus 
   const clearOf = (id: string) => comments.find((c) => c.author === 'agent' && c.text.startsWith(`${LOCK_CLEARED} (lock ${id})`));
   let open: LockInfo | undefined;
   let closed: { lock: LockInfo; ts: string } | undefined;
+  const openLocks: LockInfo[] = [];
   for (const c of comments) {
     const person = !isAgentAuthor(c.author) && (people.length === 0 || people.some((x) => x.id === c.author));
     const m = c.decision !== undefined && person ? LOCK_NOTE.exec(c.text) : null;
@@ -993,19 +1002,25 @@ export function roughCutStatus(p: AkukoProject, digest: string): RoughCutStatus 
     const info: LockInfo = { by: c.author, at: c.ts, digest: m[1]!.toLowerCase(), ...(m[2] ? { via: m[2] } : {}), decision: c.decision! };
     const clear = clearOf(c.decision!);
     if (clear) { if (!closed || timeOf(c.ts) >= timeOf(closed.lock.at)) closed = { lock: info, ts: clear.ts }; }
-    else if (!open || timeOf(c.ts) >= timeOf(open.at)) open = info;
+    else {
+      openLocks.push(info);
+      if (!open || timeOf(c.ts) >= timeOf(open.at)) open = info;
+    }
   }
   const lock = open ?? closed?.lock;
-  let lockVoid: string | undefined;
+  const voidOf = (l: LockInfo): string | undefined => {
+    if (l.digest !== digest) return 'the cut changed after it was locked';
+    if (unit!.status !== 'approved') return `the rough cut is ${unit!.status} now, not approved`;
+    if (rendered !== digest) return 'the rough cut on file is not the locked cut';
+    return undefined;
+  };
+  // Every uncleared lock that is not in force, an older one too (a hand-written note): all are cleared together, so
+  // none can come back in force once a newer one is cleared.
+  const voidLocks = openLocks.flatMap((l) => { const why = voidOf(l); return why === undefined ? [] : [{ lock: l, why }]; });
   const cleared = open === undefined && closed !== undefined;
-  if (cleared) lockVoid = `it was cleared at ${closed!.ts}`;
-  else if (open) {
-    if (open.digest !== digest) lockVoid = 'the cut changed after it was locked';
-    else if (unit!.status !== 'approved') lockVoid = `the rough cut is ${unit!.status} now, not approved`;
-    else if (rendered !== digest) lockVoid = 'the rough cut on file is not the locked cut';
-  }
-  const locked = lock !== undefined && lockVoid === undefined;
-  return { digest, ...(unit ? { unit } : {}), ...(rendered ? { rendered } : {}), current, ...(lock ? { lock } : {}), locked, ...(lockVoid ? { lockVoid } : {}), clearDue: lock !== undefined && !locked && !cleared, waiting };
+  const lockVoid = cleared ? `it was cleared at ${closed!.ts}` : open ? voidOf(open) : undefined;
+  const locked = open !== undefined && lockVoid === undefined;
+  return { digest, ...(unit ? { unit } : {}), ...(rendered ? { rendered } : {}), current, ...(lock ? { lock } : {}), locked, ...(lockVoid ? { lockVoid } : {}), clearDue: voidLocks.length > 0, voidLocks, waiting };
 }
 
 /** One line about picture lock, for the person. */
@@ -1023,15 +1038,17 @@ const agentComment = (text: string, ts: string) => ({ ts, stage: 'assemble' as c
  * yet. Returns the project unchanged when there is nothing to clear. Pure.
  */
 export function clearLock(p: AkukoProject, s: RoughCutStatus, changes: string[], now: Date = new Date()): { project: AkukoProject; cleared: boolean; text?: string } {
-  if (!s.clearDue || !s.lock) return { project: p, cleared: false };
+  if (!s.clearDue || s.voidLocks.length === 0) return { project: p, cleared: false };
   const q = structuredClone(p);
   const unit = roughCutUnit(q)!;
   const ts = iso(now);
-  const what = s.lock.digest !== s.digest && changes.length ? ` Changed: ${changes.join('; ')}.` : '';
-  const text = `${LOCK_CLEARED} (lock ${s.lock.decision}): ${s.lockVoid} (locked by ${s.lock.by} at ${s.lock.at}, cut ${s.lock.digest}).${what} Picture can be locked again once the new rough cut is approved.`;
-  unit.comments.push(agentComment(text, ts));
+  const texts = s.voidLocks.map(({ lock, why }) => {
+    const what = lock.digest !== s.digest && changes.length ? ` Changed: ${changes.join('; ')}.` : '';
+    return `${LOCK_CLEARED} (lock ${lock.decision}): ${why} (locked by ${lock.by} at ${lock.at}, cut ${lock.digest}).${what} Picture can be locked again once the new rough cut is approved.`;
+  });
+  for (const text of texts) unit.comments.push(agentComment(text, ts));
   q.project.updated_at = ts;
-  return { project: AkukoProjectSchema.parse(q), cleared: true, text };
+  return { project: AkukoProjectSchema.parse(q), cleared: true, text: texts.join('\n') };
 }
 
 export type RenderVerdict =

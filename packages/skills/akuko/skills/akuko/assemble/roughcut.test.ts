@@ -4,7 +4,7 @@
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
 import { existsSync, readFileSync } from 'node:fs';
-import { mkdtemp, rm, writeFile } from 'node:fs/promises';
+import { mkdir, mkdtemp, rename, rm, utimes, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { after, describe, it } from 'node:test';
@@ -16,7 +16,7 @@ import { decideUnit } from '../review/chat.ts';
 import { recordChat } from '../review/flags.ts';
 import { run } from './cli.ts';
 import {
-  LOCK_REPLY, ROUGHCUT_ID, ROUGHCUT_NOTICE, RoughCutError, cutChanges, fileStamp, lockDecision, partKey, renderVerdict, roughCutStatus, type RoughRunner, type RoughSegment,
+  LOCK_REPLY, ROUGHCUT_ID, ROUGHCUT_NOTICE, RoughCutError, clearLock, cutChanges, fileStamp, lockDecision, partKey, renderVerdict, roughCutStatus, type RoughRunner, type RoughSegment,
 } from './rough.ts';
 
 const roots: string[] = [];
@@ -398,5 +398,74 @@ describe('roughcut: what the review found', () => {
     assert.notEqual(partKey(plan, seg, st), partKey({ ...plan, width: 1920, height: 1080 } as typeof plan, seg, st), 'another frame size');
     assert.notEqual(partKey(plan, seg, st), partKey(plan, { ...seg, move: { from_scale: 1, to_scale: 1.1, x: 0, y: 0, ease: 'ease-in-out' } } as RoughSegment, st), 'a move changes the filters');
     assert.notEqual(partKey(plan, seg, st), partKey(plan, seg, { size: 11, mtimeMs: 1 }), 'another input file');
+  });
+});
+
+describe('roughcut: a cut that cannot be read never clears a lock', () => {
+  it('the master moved away (a drive unplugged): lock and roughcut clear nothing, and the lock is back with the master', async () => {
+    const { cli, approve, unit, masterPath } = await setup({ master: true });
+    assert.equal((await cli('roughcut')).code, 0);
+    await approve(ROUGHCUT_ID);
+    assert.equal((await cli('lock', '--said', LOCK_REPLY)).code, 0);
+    const away = `${masterPath!}.away`;
+    await rename(masterPath!, away);
+    const status = await cli('lock');
+    assert.equal(status.code, 0, status.out);
+    assert.match(status.out, /Picture lock status cannot be checked: .*master.*\. The lock is kept as it is; nothing was cleared\./);
+    assert.doesNotMatch(status.out, /Picture lock cleared|Picture is not locked/);
+    const render = await cli('roughcut');
+    assert.equal(render.code, 2, render.out);
+    assert.match(render.out, /nothing was cleared/);
+    const again = await cli('lock', '--said', LOCK_REPLY);
+    assert.equal(again.code, 1, 'no lock is recorded on a cut that cannot be read');
+    assert.ok(!(await unit())!.comments.some((c) => c.text.startsWith('Picture lock cleared')), 'no clear was written');
+    await rename(away, masterPath!);
+    assert.match((await cli('lock')).out, /Picture is LOCKED/);
+  });
+
+  it('roughcut takes no --fps while a picture lock is recorded', async () => {
+    const { cli, approve } = await setup();
+    assert.equal((await cli('roughcut')).code, 0);
+    await approve(ROUGHCUT_ID);
+    assert.equal((await cli('lock', '--said', LOCK_REPLY)).code, 0);
+    const r = await cli('roughcut', '--fps', '25');
+    assert.equal(r.code, 2);
+    assert.match(r.out, /takes no --fps while a picture lock is recorded/);
+    assert.match((await cli('lock')).out, /Picture is LOCKED/);
+  });
+
+  it('clears every lock that is not in force in one pass, so an older one never comes back', () => {
+    const note = (id: string, digest: string, ts: string) => ({ ts, stage: 'assemble', author: 'you', text: `lock picture · cut ${digest}`, decision: id });
+    const older = '00000000-0000-4000-8000-0000000000a1';
+    const newer = '00000000-0000-4000-8000-0000000000a2';
+    const p = AkukoProjectSchema.parse({
+      format: 'akuko', schema_version: 1, project: { slug: 'x', title: 'X', profile: 'film', created_at: '2026-12-01T00:00:00Z' }, scenes: [], shots: [], bible: {},
+      assets: [{ id: ROUGHCUT_ID, kind: 'timeline', stage: 'assemble', status: 'approved', tags: [ROUGHCUT_ID, 'cut:00000000000000aa'], comments: [note(older, '00000000000000bb', '2026-12-02T00:00:00Z'), note(newer, '00000000000000aa', '2026-12-03T00:00:00Z')], file: { uri: 'cut/rough/roughcut-00000000000000aa.mp4', mime: 'video/mp4' } }],
+    });
+    const now = roughCutStatus(p, '00000000000000aa');
+    assert.equal(now.locked, true);
+    assert.deepEqual(now.voidLocks.map((v) => v.lock.decision), [older], 'the older, hand-written lock is void');
+    const changed = roughCutStatus(p, '00000000000000cc');
+    assert.deepEqual(changed.voidLocks.map((v) => v.lock.decision).sort(), [older, newer]);
+    const c = clearLock(p, changed, [], new Date('2026-12-04T00:00:00Z'));
+    assert.equal(c.project.assets[0]!.comments.filter((x) => x.text.startsWith('Picture lock cleared')).length, 2);
+    for (const d of ['00000000000000aa', '00000000000000bb', '00000000000000cc']) {
+      const s = roughCutStatus(c.project, d);
+      assert.equal(s.locked, false, `nothing comes back in force on ${d}`);
+      assert.equal(s.clearDue, false);
+    }
+  });
+
+  it('prunes a .partial part only once it is an hour old', async () => {
+    const { dir, cli } = await setup();
+    const parts = join(dir, 'cut', 'rough', 'parts');
+    await mkdir(parts, { recursive: true });
+    await writeFile(join(parts, 'fresh.partial'), 'in flight');
+    await writeFile(join(parts, 'old.partial'), 'left behind');
+    const old = new Date(Date.now() - 2 * 3600_000);
+    await utimes(join(parts, 'old.partial'), old, old);
+    assert.equal((await cli('roughcut')).code, 0);
+    assert.ok(existsSync(join(parts, 'fresh.partial')), 'another render\'s copy in flight is left alone');
+    assert.ok(!existsSync(join(parts, 'old.partial')));
   });
 });

@@ -214,15 +214,31 @@ export async function run(argv: string[], opts: RunOptions = {}): Promise<CliRes
     // ── the review unit and picture lock (hosts B and C) ──────────────────
     const projectDir = dir!;
     const { plan, pathOf: withMaster } = await planCut(project, pathOf, projectDir, str(opt.get('fps')));
-    const summary = cutSummary(project, plan, (uri) => { const f = withMaster(uri) ?? uri; return existsSync(f) ? fileStamp(f) : undefined; });
+    // Every file the cut is made of is stamped; one that is missing or cannot be read (a drive unplugged, a file held
+    // open) makes the cut unknown, not changed.
+    const unreadable = new Set<string>();
+    const summary = cutSummary(project, plan, (uri) => {
+      const f = withMaster(uri) ?? uri;
+      const st = existsSync(f) ? fileStamp(f) : undefined;
+      if (st === undefined) unreadable.add(uri);
+      return st;
+    });
     const digest = cutDigest(summary);
     let status = roughCutStatus(project, digest);
+    const unknown = [...plan.problems, ...[...unreadable].map((u) => `${u} cannot be read`)];
+    const uncheckable = unknown.length > 0 ? `Picture lock status cannot be checked: ${unknown.join('; ')}.` : undefined;
+    if (cmd === 'roughcut' && opt.has('fps') && (status.locked || status.voidLocks.length > 0)) {
+      return { code: 2, out: 'akuko: roughcut takes no --fps while a picture lock is recorded: the lock is on the project\'s own cut, and another frame rate would be another cut.' };
+    }
     const changes = status.rendered && status.rendered !== digest ? cutChanges(readManifest(projectDir, status.rendered), summary) : [];
     const lines: string[] = [];
     const dry = opt.has('dry-run');
 
-    // A lock no longer in force is said so on the unit, whatever was asked (not in a dry run).
-    if (status.clearDue) {
+    // A lock no longer in force is said so on the unit, whatever was asked (not in a dry run), but only when every file
+    // the cut is made of could be read: otherwise the lock is left exactly as it is.
+    const lockUnknown = uncheckable !== undefined && status.lock !== undefined;
+    if (lockUnknown) lines.push(`${uncheckable} The lock is kept as it is; nothing was cleared.`);
+    else if (status.clearDue) {
       if (dry) lines.push(`Would write on the rough cut: picture lock cleared (${status.lockVoid}).`);
       else {
         const c = clearLock(project, status, changes, now());
@@ -240,8 +256,9 @@ export async function run(argv: string[], opts: RunOptions = {}): Promise<CliRes
       if (said === undefined) {
         const ready = status.unit?.status === 'approved' && status.current && !status.locked;
         const ask = ready ? `To lock picture, ask the person; only their exact reply "${LOCK_REPLY}" counts. Then: assemble/cli.ts lock --project <folder> --said "<their reply>" [--by <person>] [--via "<how>"].` : '';
-        return { code: 0, out: [text, ...lines, where, describeLock(status), ask].filter(Boolean).join('\n') };
+        return { code: 0, out: [text, ...lines, where, lockUnknown ? '' : describeLock(status), uncheckable ? '' : ask].filter(Boolean).join('\n') };
       }
+      if (uncheckable) return { code: 1, out: [text, ...lines, ...(lockUnknown ? [] : [uncheckable]), 'Picture is locked only on a cut whose files can all be read: fix that first. Nothing was recorded.'].join('\n') };
       const by = str(opt.get('by'));
       const via = str(opt.get('via'));
       const at = now().toISOString().replace(/\.\d{3}Z$/, 'Z');
@@ -270,9 +287,10 @@ export async function run(argv: string[], opts: RunOptions = {}): Promise<CliRes
     // roughcut
     const text = describeRough(plan, ROUGHCUT_NOTICE);
     if (plan.problems.length > 0) return { code: 2, out: [text, ...lines].join('\n') };
+    if (uncheckable) return { code: 2, out: [text, ...lines, ...(lockUnknown ? [] : [uncheckable]), 'Nothing was rendered: every file the cut is made of must be readable.'].join('\n') };
     const file = status.unit?.file ? localPath(projectDir, status.unit.file.uri) : undefined;
     const verdict = renderVerdict(status, { fileOnDisk: file !== undefined && existsSync(file), anyway: opt.has('anyway'), changes });
-    lines.push(verdict.message, describeLock(status));
+    lines.push(verdict.message, ...(lockUnknown ? [] : [describeLock(status)]));
     if (!verdict.go) return { code: verdict.code === 'up-to-date' ? 0 : 1, out: [text, ...lines].join('\n') };
     if (dry) return { code: 0, out: [text, ...lines, `Would render ${renderUri(digest)} and record ${ROUGHCUT_ID} at pending-review.`].join('\n') };
     const out = localPath(projectDir, renderUri(digest))!;
