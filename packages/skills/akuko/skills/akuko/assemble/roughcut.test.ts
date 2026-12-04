@@ -2,6 +2,7 @@
 // folder (host B), with ffmpeg faked: what is recorded in akuko.json, what is refused, and what is re-rendered.
 
 import assert from 'node:assert/strict';
+import { spawnSync } from 'node:child_process';
 import { existsSync, readFileSync } from 'node:fs';
 import { mkdtemp, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
@@ -9,12 +10,13 @@ import { join } from 'node:path';
 import { after, describe, it } from 'node:test';
 import { AkukoProjectSchema, type AkukoProject } from '../schema/akuko-project.ts';
 import { buildExportProject } from '../handoff/__fixtures__/project.ts';
+import { buildMasterProject } from '../handoff/__fixtures__/master.ts';
 import { createLocalHost } from '../hosts/local.ts';
 import { decideUnit } from '../review/chat.ts';
 import { recordChat } from '../review/flags.ts';
 import { run } from './cli.ts';
 import {
-  LOCK_REPLY, ROUGHCUT_ID, ROUGHCUT_NOTICE, RoughCutError, cutChanges, lockDecision, renderVerdict, roughCutStatus, type RoughRunner,
+  LOCK_REPLY, ROUGHCUT_ID, ROUGHCUT_NOTICE, RoughCutError, cutChanges, fileStamp, lockDecision, partKey, renderVerdict, roughCutStatus, type RoughRunner, type RoughSegment,
 } from './rough.ts';
 
 const roots: string[] = [];
@@ -35,9 +37,15 @@ function fakeRun(): { run: RoughRunner; calls: string[][] } {
 }
 
 /** A project folder on disk, a fake ffmpeg, and a clock that moves on a second per call. */
-async function setup() {
-  const dir = await scratch();
-  await buildExportProject(dir);
+async function setup(o: { master?: boolean } = {}) {
+  let dir = await scratch();
+  let masterPath: string | undefined;
+  if (o.master) {
+    const m = await buildMasterProject(dir);
+    dir = m.dir;
+    masterPath = m.masterPath;
+    await createLocalHost({ projectDir: dir }).writeState(m.project);
+  } else await buildExportProject(dir);
   const fake = fakeRun();
   let t = Date.now();
   const now = (): Date => new Date((t += 1000));
@@ -48,7 +56,7 @@ async function setup() {
   const at = (): string => now().toISOString();
   /** A person's chat reply, recorded the ordinary way. */
   const approve = async (id: string): Promise<void> => { await recordChat(await state(), decideUnit(await state(), { unit: id, action: 'approve', said: `approve ${id}`, at: at() }), { dir }); };
-  return { dir, fake, cli, state, unit, approve, at };
+  return { dir, fake, cli, state, unit, approve, at, now, masterPath, opts };
 }
 
 const partsOf = (calls: string[][]): string[][] => calls.filter((a) => !a.includes('concat') && !a.includes('[mix]') && !a.includes('ebur128=framelog=quiet') && !a.some((x) => x.endsWith('mix.txt')));
@@ -202,7 +210,7 @@ describe('assemble lock: picture lock on the person\'s exact words', () => {
     assert.equal((await cli('send-back', '--shot', 'sc1_sh1', '--text', 'hold on the face longer')).code, 0);
     const now = await cli('lock');
     assert.equal(now.code, 0, now.out);
-    assert.match(now.out, /Picture lock cleared: the cut changed after it was locked/);
+    assert.match(now.out, /Picture lock cleared \(lock [0-9a-f-]{36}\): the cut changed after it was locked/);
     assert.match(now.out, /Picture is not locked: the lock you recorded at .* is no longer in force/);
     const cleared = (await unit())!.comments.filter((c) => c.author === 'agent' && c.text.startsWith('Picture lock cleared'));
     assert.equal(cleared.length, 1);
@@ -268,8 +276,127 @@ describe('assemble roughcut: a real 3-minute render', () => {
     console.log(`roughcut render: ${seconds.toFixed(1)} s`);
     assert.equal(r.code, 0, r.out);
     assert.ok(seconds < 600, `rendered in ${seconds.toFixed(1)} s`);
+    // The file has exactly the cut's frames.
+    const unit = (await createLocalHost({ projectDir: dir }).readState()).assets.find((a) => a.id === ROUGHCUT_ID)!;
+    const digest = unit.tags.find((t) => t.startsWith('cut:'))!.slice(4);
+    const manifest = JSON.parse(readFileSync(join(dir, 'cut', 'rough', `roughcut-${digest}.json`), 'utf8')) as { summary: string[] };
+    const want = Number(/, (\d+) frames$/.exec(manifest.summary[0]!)![1]);
+    const probe = spawnSync('ffprobe', ['-v', 'error', '-count_packets', '-select_streams', 'v:0', '-show_entries', 'stream=nb_read_packets', '-of', 'csv=p=0', join(dir, ...unit.file!.uri.split('/'))], { encoding: 'utf8' });
+    assert.equal(probe.status, 0, probe.stderr);
+    assert.equal(Number(probe.stdout.trim()), want, `the render has the cut's ${want} frames`);
     const again = performance.now();
     assert.equal((await run(['roughcut', '--project', dir])).code, 0);
     assert.ok((performance.now() - again) / 1000 < 60, 'a second run renders nothing');
+  });
+});
+
+describe('roughcut: what the review found', () => {
+  it('a cleared lock never comes back in force, even when the lock was dated ahead of this clock', async () => {
+    const { dir, cli, state, approve, unit, at } = await setup();
+    assert.equal((await cli('roughcut')).code, 0);
+    await approve(ROUGHCUT_ID);
+    // A lock recorded on another device whose clock runs an hour ahead.
+    const p = await state();
+    const digest = (await unit())!.tags.find((t) => t.startsWith('cut:'))!.slice(4);
+    const ahead = new Date(Date.now() + 3600_000).toISOString().replace(/\.\d{3}Z$/, 'Z');
+    const d = lockDecision(p, roughCutStatus(p, digest), { said: LOCK_REPLY, at: ahead });
+    await recordChat(p, [d], { dir });
+    assert.equal(roughCutStatus(await state(), digest).locked, true);
+    // The person sends the whole cut back, a run clears the lock, and the same cut is approved again.
+    await recordChat(await state(), decideUnit(await state(), { unit: ROUGHCUT_ID, action: 'send-back', text: 'the pacing drags', at: at() }), { dir });
+    const cleared = await cli('lock');
+    assert.match(cleared.out, new RegExp(`Picture lock cleared \\(lock ${d.id}\\)`));
+    await approve(ROUGHCUT_ID);
+    const s = roughCutStatus(await state(), digest);
+    assert.equal(s.locked, false, 'the cleared lock stays cleared');
+    assert.match(s.lockVoid!, /cleared/);
+    assert.equal(s.clearDue, false);
+    assert.equal((await cli('lock')).out.match(/Picture lock cleared/g), null, 'and is not cleared twice');
+    // The person locks again: the new lock counts, though the cleared one is dated after it; `lock` takes its time
+    // from the run (there is no flag for it).
+    const again = await cli('lock', '--said', LOCK_REPLY, '--at', ahead);
+    assert.equal(again.code, 0, again.out);
+    assert.match(again.out, /Picture is LOCKED/);
+    const mine = (await unit())!.comments.find((c) => c.text.startsWith('lock picture') && c.decision !== d.id)!;
+    assert.ok(Date.parse(mine.ts) < Date.parse(ahead), 'not the --at time');
+    assert.equal(roughCutStatus(await state(), digest).locked, true);
+  });
+
+  it('a master replaced in place, at the same length, changes the cut: the lock stops being in force and the change is named', async () => {
+    const { cli, approve, unit, masterPath } = await setup({ master: true });
+    assert.equal((await cli('roughcut')).code, 0);
+    await approve(ROUGHCUT_ID);
+    assert.equal((await cli('lock', '--said', LOCK_REPLY)).code, 0);
+    const bytes = readFileSync(masterPath!);
+    for (let i = 64; i < bytes.length; i += 97) bytes[i] = (bytes[i]! + 1) % 256; // a new mix, same size
+    await writeFile(masterPath!, bytes);
+    const r = await cli('lock');
+    assert.match(r.out, /Picture lock cleared \(lock [0-9a-f-]{36}\): the cut changed after it was locked/);
+    assert.match(r.out, /Changed: sound master/);
+    assert.match(r.out, /Picture is not locked/);
+    assert.equal((await unit())!.status, 'approved', 'a run never changes the status');
+    const refused = await cli('roughcut');
+    assert.equal(refused.code, 1, 'and the approved rough cut is not replaced without the person');
+    assert.match(refused.out, /approved rough cut no longer matches the cut/);
+  });
+
+  it('a key frame edited outside akuko changes the cut too', async () => {
+    const { dir, cli } = await setup();
+    assert.equal((await cli('roughcut')).code, 0);
+    const f = join(dir, 'board', 'keyframes', 'sc2_sh2_keyframe.png');
+    const before = fileStamp(f);
+    await writeFile(f, Buffer.concat([readFileSync(f), Buffer.from('edited')]));
+    assert.notEqual(fileStamp(f), before);
+    const r = await cli('roughcut');
+    assert.equal(r.code, 1, r.out);
+    assert.match(r.out, /Changed: sc2_sh2: was/);
+  });
+
+  it('records nothing if a person decided on the rough cut while it rendered', async () => {
+    const { dir, cli, unit, approve, opts } = await setup();
+    assert.equal((await cli('roughcut')).code, 0);
+    const u = (await unit())!;
+    await rm(join(dir, ...u.file!.uri.split('/')));
+    // The file is missing, so the same cut renders again; meanwhile the person approves what they watched.
+    let approved = false;
+    const slow: RoughRunner = async (cmd, args) => {
+      if (!approved) { approved = true; await approve(ROUGHCUT_ID); }
+      return opts.rough.run(cmd, args);
+    };
+    const r = await run(['roughcut', '--project', dir], { ...opts, rough: { ...opts.rough, run: slow } });
+    assert.equal(r.code, 1, r.out);
+    assert.match(r.out, /the rough cut changed while it rendered \(it was pending-review, .*; it is now approved, .*\): nothing was recorded/);
+    const after = (await unit())!;
+    assert.equal(after.status, 'approved', 'the person\'s decision stands');
+    assert.ok(!after.comments.some((c) => c.author === 'agent' && c.text.startsWith('Revised:')));
+  });
+
+  it('lock and send-back take no --fps (a stray frame rate would void a good lock)', async () => {
+    const { cli } = await setup();
+    assert.equal((await cli('roughcut')).code, 0);
+    for (const cmd of ['lock', 'send-back']) {
+      const r = await cli(cmd, '--fps', '25');
+      assert.equal(r.code, 2);
+      assert.match(r.out, /takes no --fps/);
+    }
+  });
+
+  it('a lock note by someone not in people[] does not lock; "lock picture!" counts', () => {
+    const base = { format: 'akuko', schema_version: 1, project: { slug: 'x', title: 'X', profile: 'film', created_at: '2026-12-01T00:00:00Z' }, scenes: [], shots: [], bible: {}, people: [{ id: 'ada', name: 'Ada', role: 'approver' }] };
+    const unitOf = (author: string) => ({ id: ROUGHCUT_ID, kind: 'timeline', stage: 'assemble', status: 'approved', tags: [ROUGHCUT_ID, 'cut:00000000000000aa'], comments: [{ ts: '2026-12-02T00:00:00Z', stage: 'assemble', author, text: 'lock picture · cut 00000000000000aa', decision: '00000000-0000-4000-8000-000000000002' }], file: { uri: 'cut/rough/roughcut-00000000000000aa.mp4', mime: 'video/mp4' } });
+    assert.equal(roughCutStatus(AkukoProjectSchema.parse({ ...base, assets: [unitOf('bo')] }), '00000000000000aa').lock, undefined);
+    assert.equal(roughCutStatus(AkukoProjectSchema.parse({ ...base, assets: [unitOf('ada')] }), '00000000000000aa').locked, true);
+    const p = AkukoProjectSchema.parse({ ...base, assets: [{ ...unitOf('ada'), comments: [] }] });
+    assert.equal(lockDecision(p, roughCutStatus(p, '00000000000000aa'), { said: 'Lock picture!', by: 'ada' }).action, 'note');
+  });
+
+  it('a part\'s cache key follows the ffmpeg arguments that make it', () => {
+    const plan = { width: 1280, height: 720, fps: { num: 1, den: 24, label: '24' } } as unknown as Parameters<typeof partKey>[0];
+    const seg = { n: 1, shot: 'sc1_sh1', at: 0, frames: 48, source: 'keyframe', keyframe: { asset: 'k', uri: 'board/k.png' } } as unknown as RoughSegment;
+    const st = { size: 10, mtimeMs: 1 };
+    assert.equal(partKey(plan, seg, st), partKey(plan, { ...seg }, st));
+    assert.notEqual(partKey(plan, seg, st), partKey({ ...plan, width: 1920, height: 1080 } as typeof plan, seg, st), 'another frame size');
+    assert.notEqual(partKey(plan, seg, st), partKey(plan, { ...seg, move: { from_scale: 1, to_scale: 1.1, x: 0, y: 0, ease: 'ease-in-out' } } as RoughSegment, st), 'a move changes the filters');
+    assert.notEqual(partKey(plan, seg, st), partKey(plan, seg, { size: 11, mtimeMs: 1 }), 'another input file');
   });
 });

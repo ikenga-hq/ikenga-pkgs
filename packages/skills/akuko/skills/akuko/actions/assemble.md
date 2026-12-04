@@ -94,7 +94,7 @@ Steps:
    - the rough cut on file **is** this cut: nothing to render (if its file is missing, the same cut is rendered again and its status is kept);
    - the cut changed under a rough cut **waiting for review** or **approved**: **refused** (exit 1), with what changed, shot by shot. Never replace what the person may be watching, or approved: ask them, and record their send-back first;
    - the rough cut was **sent back** (`needs-rework`): renders the revised cut once what it waits on is approved again, records it at `pending-review` again with an agent comment "Revised: re-rendered after it was sent back. What changed: …; re-rendered N part(s) (…), M reused unchanged." The earlier render is kept. If nothing in the cut changed since the send-back, it is refused: change what the person asked for first. `--anyway` renders while a sent-back shot is still not approved again, only on the person's word.
-   Each shot's picture is kept as a **part** (`<project>/cut/rough/parts/`, named by what is in it), so a re-render renders only the parts that changed (a sent-back shot's span), joins them and mixes the sound again.
+   Each shot's picture is kept as a **part** (`<project>/cut/rough/parts/`, named by what is in it and the ffmpeg arguments that make it), so a re-render renders only the parts that changed (a sent-back shot's span), joins them and mixes the sound again. If the rough cut itself changed while it rendered (a person approved it or sent it back meanwhile), the render is kept on disk but nothing is recorded: run `roughcut` again.
 3. **Hand it over** with the notice: it is waiting for the person; only they approve it or send it back.
 
 ## `assemble send-back` — one shot back from the rough cut
@@ -110,10 +110,10 @@ It records two `request-changes` decisions (`chat@1`, folded like any other): on
 Picture lock is recorded **only on the person's own exact words**, the same way as a sign-off (`../decisions/cli.ts signoff`): never inferred from "looks good", "approved" or "ship it".
 
 1. `node --experimental-strip-types ../assemble/cli.ts lock --project <folder>` says where the rough cut and the lock stand, and, when the rough cut is approved and shows the cut as it is now, the exact reply to ask for.
-2. Ask the person. Only their reply **"lock picture"** counts (case and a final full stop do not matter).
+2. Ask the person. Only their reply **"lock picture"** counts (case, and a final full stop or exclamation mark, do not matter).
 3. `... lock --project <folder> --said "<their reply>" [--by <person>] [--via "<how they said it>"]` records one `note` decision on `roughcut`: "lock picture · cut <cut>[ · via <how>]". Refused (exit 1, nothing written): any other words, an agent name, someone not in the project's `people` (when it lists any), a rough cut that is not approved or no longer shows the cut, and a picture already locked.
 
-Picture is **locked** while the lock's cut is the cut on file and the rough cut is approved. When an approved shot changes (sent back, replaced, moved, a card or sound changed), the lock is no longer in force at once, and the next `roughcut` or `lock` run writes "Picture lock cleared: … Changed: …" on `roughcut`. Picture can be locked again once the new rough cut is approved. The lock is recorded on the person's word: attested, not proven. It does not change any status, and the export does not read it.
+Picture is **locked** while the lock's cut is the cut on file and the rough cut is approved. When an approved shot changes (sent back, replaced, moved, a card or sound changed), the lock is no longer in force at once, and the next `roughcut` or `lock` run writes "Picture lock cleared (lock <decision id>): … Changed: …" on `roughcut`; the id ties the clear to that lock, so it never comes back in force. `lock` and `send-back` take no `--fps`: they work on the project's own cut. "The cut" includes each file's stamp on disk (its size and a hash of its start, middle and end), so a clip, key frame or master replaced or edited outside akuko changes it too. Picture can be locked again once the new rough cut is approved. The lock is recorded on the person's word: attested, not proven. It does not change any status, and the export does not read it.
 
 ## Rules it inherits
 

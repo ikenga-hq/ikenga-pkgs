@@ -28,25 +28,57 @@ after(async () => { for (const r of roots) await rm(r, { recursive: true, force:
 
 const find = (n: XmlNode, name: string): XmlNode | undefined => (n.name === name ? n : n.children.map((c) => find(c, name)).find((x) => x !== undefined));
 
+/**
+ * Who a spine element shows, read from the XML alone: a clip or still by its media (`ref` resolved through
+ * `<resources>`: the asset's name is the media file's stem, `<n>_<shot>[_still|_lipsync]` or `<card id>`), a gap by its
+ * name (`<shot or card label> (gap)`). A card's sheet label stands for the card. '' is a gap with no shot.
+ */
+function ownerOf(project: AkukoProject): (el: XmlNode, assets: Map<string, string>) => string {
+  const safe = (x: string): string => x.replace(/[^A-Za-z0-9_-]/g, '_');
+  const ids = new Map<string, string>();
+  for (const s of project.shots) ids.set(safe(s.id), s.id);
+  for (const a of project.assets) {
+    if (a.kind !== 'card') continue;
+    ids.set(safe(a.id), a.id);
+    if (a.source?.id) ids.set(safe(a.source.id), a.id);
+  }
+  const known = (x: string, what: string): string => {
+    const id = ids.get(x);
+    assert.ok(id !== undefined, `${what} "${x}" names no shot or card in the project`);
+    return id!;
+  };
+  return (el, assets) => {
+    if (el.name === 'gap') {
+      const label = el.attrs.name!.replace(/ \(gap\)$/, '');
+      return label === '' ? '' : known(safe(label), 'gap');
+    }
+    const stem = assets.get(el.attrs.ref!);
+    assert.ok(stem !== undefined, `spine element ${el.attrs.name} refers to no asset`);
+    if (ids.has(stem!)) return ids.get(stem!)!;
+    const m = /^\d+_(.+?)(?:_still|_lipsync)?$/.exec(stem!);
+    assert.ok(m, `media "${stem}" is not named <n>_<shot>`);
+    return known(m![1]!, 'media');
+  };
+}
+
 /** The FCPXML timeline, frame by frame: the owner of each frame (shot id, card asset id, '' for a gap with no shot). */
-function fcpxmlFrames(xml: string, plan: ExportPlan): string[] {
-  const seq = find(parseXml(xml), 'sequence')!;
-  const start = parseFcpTime(seq.attrs.tcStart!, plan.fps);
-  const total = parseFcpTime(seq.attrs.duration!, plan.fps);
+function fcpxmlFrames(xml: string, project: AkukoProject, fps: ExportPlan['fps']): string[] {
+  const root = parseXml(xml);
+  const assets = new Map(find(root, 'resources')!.children.filter((c) => c.name === 'asset').map((a) => [a.attrs.id!, a.attrs.name!] as const));
+  const seq = find(root, 'sequence')!;
+  const start = parseFcpTime(seq.attrs.tcStart!, fps);
+  const total = parseFcpTime(seq.attrs.duration!, fps);
   const spine = find(seq, 'spine')!.children.filter((c) => ['asset-clip', 'video', 'gap'].includes(c.name));
-  assert.equal(spine.length, plan.video.length, 'one spine element per picture event');
+  const owner = ownerOf(project);
   const owners = new Array<string>(total).fill('?');
   let cursor = 0;
   spine.forEach((el, i) => {
-    const at = parseFcpTime(el.attrs.offset!, plan.fps) - start;
-    const frames = parseFcpTime(el.attrs.duration!, plan.fps);
+    const at = parseFcpTime(el.attrs.offset!, fps) - start;
+    const frames = parseFcpTime(el.attrs.duration!, fps);
     assert.equal(at, cursor, `spine element ${i} starts where the one before ends`);
-    const ev = plan.video[i]!;
-    // The gap after a file that ends early is still its slot (the export names it by the sheet id; a card's slot
-    // belongs to the card): the owner is the event before it.
-    const rest = ev.kind === 'gap' && /^rest of the slot/.test(ev.note ?? '') && i > 0;
-    const prev = plan.video[i - 1];
-    const who = rest && prev ? (prev.card ?? prev.shot) : (ev.card ?? ev.shot);
+    // A gap after a file that ends early is named by the same shot or card, so its frames go to that slot's owner
+    // (the rough cut holds the file's last frame there).
+    const who = owner(el, assets);
     for (let f = at; f < at + frames; f++) owners[f] = who;
     cursor = at + frames;
   });
@@ -85,7 +117,8 @@ async function compare(project: AkukoProject, dir: string): Promise<{ rough: Rou
   const r = await writeExport({ project, projectDir: dir, outDir: out, moves: 'keyframes' });
   const xml = readFileSync(join(out, 'timeline.fcpxml'), 'utf8');
   const { plan: rough } = await planCut(project, (uri) => localPath(dir, uri), dir, undefined);
-  const fcp = fcpxmlFrames(xml, r.plan);
+  assert.equal(find(parseXml(xml), 'spine')!.children.filter((c) => ['asset-clip', 'video', 'gap'].includes(c.name)).length, r.plan.video.length, 'one spine element per picture event');
+  const fcp = fcpxmlFrames(xml, project, r.plan.fps);
   const cut = roughFrames(rough);
   assert.equal(cut.length, fcp.length, `the film's length: rough cut ${cut.length} frames, FCPXML ${fcp.length}`);
   assert.deepEqual(spans(cut), spans(fcp), 'every shot and card covers the same frames in the rough cut and in the FCPXML');
@@ -125,6 +158,17 @@ describe('rough cut vs FCPXML: every shot and card on the same frame', () => {
     assert.ok(!owners.includes('S99-010'), 'the shot with no film time is in neither');
     assert.match(rough.warnings.join(' '), /overlap/);
     assert.ok(owners.includes(''), 'gaps between sections stay gaps');
+
+    // Without the end credits, the last shot runs past the end of the master: both cut it at the master's last frame.
+    const last = project.shots.filter((x) => x.film && !x.source?.removed_at).at(-1)!;
+    assert.ok(last.film!.out_s > 180, 'the last shot in the fixture runs past the master');
+    const noCredits = { ...project, assets: project.assets.filter((a) => a.id !== 'card_C-001') };
+    const { rough: r2, exportPlan: e2, owners: o2 } = await compare(noCredits, dir);
+    assert.equal(o2.length, e2.totalFrames);
+    assert.equal(o2.length, owners.length, 'the film is as long as the master either way');
+    assert.equal(o2[o2.length - 1], last.id, 'the last shot holds the last frame');
+    const seg = r2.segments.filter((x) => x.shot === last.id).at(-1)!;
+    assert.equal(seg.at + seg.frames, r2.totalFrames, 'and stops there');
   });
 
   it('without a master: shots end to end by their length, the same frames as the export', async () => {

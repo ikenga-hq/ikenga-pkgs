@@ -38,7 +38,7 @@
 
 import { spawn, spawnSync } from 'node:child_process';
 import { createHash, randomUUID } from 'node:crypto';
-import { existsSync } from 'node:fs';
+import { closeSync, existsSync, fstatSync, openSync, readSync } from 'node:fs';
 import { copyFile, mkdir, mkdtemp, readdir, rename, rm, stat, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { basename, dirname, join } from 'node:path';
@@ -710,14 +710,29 @@ export function partArgs(plan: Pick<RoughPlan, 'width' | 'height' | 'fps'>, seg:
 /** The file a segment's picture is read from (its project uri), if any. */
 export const partUri = (seg: RoughSegment): string | undefined => seg.clip?.uri ?? seg.keyframe?.uri ?? seg.card?.uri;
 
-/** A part's cache name: a hash of everything that decides its pixels. */
+/**
+ * A part's cache name: a hash of everything that decides its pixels: the ffmpeg arguments that make it (with the input
+ * and output paths left out, so a change to the encoder or the filters makes a new part) and the input file's stamp.
+ */
 export function partKey(plan: Pick<RoughPlan, 'width' | 'height' | 'fps'>, seg: RoughSegment, file?: { size: number; mtimeMs: number }): string {
+  const hasInput = partUri(seg) !== undefined && seg.source !== 'black';
   const what = {
-    v: 1, w: plan.width, h: plan.height, fps: plan.fps.label, frames: seg.frames, source: seg.source, uri: partUri(seg) ?? null,
-    file: file ? [file.size, Math.round(file.mtimeMs)] : null, hold: seg.clip ? [seg.clip.seconds ?? null, seg.clip.holdFrames] : null,
-    still: seg.card?.still ?? null, move: seg.move ?? null, span: seg.moveSpan ?? null,
+    v: 2, args: partArgs(plan, seg, hasInput ? '<in>' : undefined, '<out>'), uri: partUri(seg) ?? null,
+    file: file ? [file.size, Math.round(file.mtimeMs)] : null,
   };
   return createHash('sha256').update(JSON.stringify(what)).digest('hex').slice(0, 24);
+}
+
+/** Move `from` to `to`: a rename, or across volumes a copy to `<to>.partial` beside it and then a rename, so `to` is never half written. */
+async function moveInto(from: string, to: string): Promise<void> {
+  try {
+    await rename(from, to);
+  } catch {
+    const partial = `${to}.partial`;
+    await copyFile(from, partial);
+    await rename(partial, to);
+    await rm(from, { force: true });
+  }
 }
 
 /** Render the plan to one MP4. Writes only `out` (and a temp folder it removes). */
@@ -751,7 +766,7 @@ export async function renderRough(plan: RoughPlan, o: RenderRoughOptions): Promi
         if (existsSync(part)) { report.reused++; parts.push(part); continue; }
         const tmpPart = join(work, `part-${seg.n}.mp4`);
         await run(cmd, partArgs(plan, seg, file, tmpPart));
-        await rename(tmpPart, part).catch(async () => { await copyFile(tmpPart, part); });
+        await moveInto(tmpPart, part);
       } else {
         part = join(work, `${String(seg.n).padStart(4, '0')}.mp4`);
         await run(cmd, partArgs(plan, seg, file, part));
@@ -761,7 +776,7 @@ export async function renderRough(plan: RoughPlan, o: RenderRoughOptions): Promi
     }
     if (o.partsDir) {
       const keep = new Set(parts.map((x) => basename(x)));
-      for (const f of await readdir(o.partsDir)) if (f.endsWith('.mp4') && !keep.has(f)) await rm(join(o.partsDir, f), { force: true });
+      for (const f of await readdir(o.partsDir)) if ((f.endsWith('.mp4') || f.endsWith('.partial')) && !keep.has(f)) await rm(join(o.partsDir, f), { force: true });
     }
     const list = join(work, 'list.txt');
     await writeFile(list, parts.map((f) => `file '${f.replace(/\\/g, '/').replace(/'/g, "'\\''")}'`).join('\n') + '\n');
@@ -771,7 +786,7 @@ export async function renderRough(plan: RoughPlan, o: RenderRoughOptions): Promi
     const tmp = `${o.out}.${process.pid}.tmp.mp4`;
     const graph = audioGraph(plan, 1);
     if (graph === undefined) {
-      await rename(pictureFile, tmp);
+      await moveInto(pictureFile, tmp);
       await rename(tmp, o.out);
       return { status: 'written', out: o.out, seconds: plan.seconds, parts: report };
     }
@@ -852,29 +867,52 @@ const iso = (d: Date): string => d.toISOString().replace(/\.\d{3}Z$/, 'Z');
 const timeOf = (t: string | undefined): number => (t ? Date.parse(t) : NaN);
 
 /**
- * One line per thing that decides the cut: the frame, each segment (shot or card, frames, source file and its hash,
- * the clip's length, move), each sound. `sizeOf` names a file with no recorded hash by its size on disk, so a new
- * take written over the same uri still changes the cut.
+ * A file's stamp: its size and a hash of its first, middle and last 64 KiB. It changes when the file is replaced or
+ * edited in place (even with the same length), and not when the folder is copied or moved. Undefined when unreadable.
  */
-export function cutSummary(p: AkukoProject, plan: RoughPlan, sizeOf?: (uri: string) => number | undefined): string[] {
-  const hashOf = (id: string | undefined): string => {
+export function fileStamp(path: string): string | undefined {
+  let fd: number | undefined;
+  try {
+    fd = openSync(path, 'r');
+    const size = fstatSync(fd).size;
+    const h = createHash('sha256');
+    const CHUNK = 64 * 1024;
+    for (const at of [...new Set([0, Math.max(0, Math.floor(size / 2) - CHUNK / 2), Math.max(0, size - CHUNK)])]) {
+      const buf = Buffer.alloc(Math.min(CHUNK, size));
+      const n = readSync(fd, buf, 0, buf.length, at);
+      h.update(buf.subarray(0, n));
+    }
+    return `${size}:${h.digest('hex').slice(0, 16)}`;
+  } catch {
+    return undefined;
+  } finally {
+    if (fd !== undefined) closeSync(fd);
+  }
+}
+
+/**
+ * One line per thing that decides the cut: the frame, each segment (shot or card, frames, source file, its recorded
+ * hash and its stamp on disk, the clip's length, move), each sound (with the same). `stampOf` reads a file's stamp
+ * (`fileStamp`) from its uri or path, so a file replaced or edited outside akuko still changes the cut.
+ */
+export function cutSummary(p: AkukoProject, plan: RoughPlan, stampOf?: (uriOrPath: string) => string | undefined): string[] {
+  const idOf = (id: string | undefined, src: string | undefined): string => {
     const f = id ? p.assets.find((a) => a.id === id)?.file : undefined;
-    if (!f) return '';
-    if (f.hash) return ` #${f.hash}`;
-    const n = sizeOf?.(f.uri);
-    return n !== undefined ? ` ${n} bytes` : '';
+    const where = f?.uri ?? src;
+    const st = where ? stampOf?.(where) : undefined;
+    return `${f?.hash ? ` #${f.hash}` : ''}${st ? ` [${st}]` : ''}`;
   };
   const L = [`frame: ${plan.width}x${plan.height} at ${plan.fps.label} fps, ${plan.mode}, ${plan.totalFrames} frames`];
   for (const s of plan.segments) {
     const key = s.source === 'card' ? s.card!.asset : s.shot || '(gap)';
     const asset = s.clip?.asset ?? s.keyframe?.asset ?? s.card?.asset;
-    const h = hashOf(asset);
+    const h = idOf(asset, partUri(s));
     const what = s.source === 'black' ? 'black'
       : `${s.source === 'clip' && s.lipsync ? 'lip-sync clip' : s.source === 'keyframe' ? 'key frame' : s.source} ${asset} (${partUri(s)}${h}${s.clip?.seconds !== undefined ? `, ${fmt(s.clip.seconds)} s` : ''})${s.move ? ` move ${JSON.stringify(s.move)}` : ''}${s.moveSpan ? ` piece ${s.moveSpan.at}/${s.moveSpan.of}` : ''}`;
     L.push(`${key} @${s.at}+${s.frames}: ${what}`);
   }
   for (const a of plan.audio) {
-    L.push(`sound ${a.role} ${a.asset ?? a.src} @${fmt(a.atS)}${a.maxS !== undefined ? `+${fmt(a.maxS)}` : ''}: ${a.src}${a.skipS ? ` from ${fmt(a.skipS)} s` : ''}${a.lufs !== undefined ? `, ${a.lufs} LUFS` : ''}${a.ducked ? ', ducked' : ''}${a.loop ? ', looped' : ''}`);
+    L.push(`sound ${a.role} ${a.asset ?? a.src} @${fmt(a.atS)}${a.maxS !== undefined ? `+${fmt(a.maxS)}` : ''}: ${a.src}${idOf(a.asset, a.src)}${a.skipS ? ` from ${fmt(a.skipS)} s` : ''}${a.lufs !== undefined ? `, ${a.lufs} LUFS` : ''}${a.ducked ? ', ducked' : ''}${a.loop ? ', looped' : ''}`);
   }
   return L;
 }
@@ -907,7 +945,7 @@ export interface RoughCutManifest { format: 'akuko-roughcut'; digest: string; re
 export const manifestUri = (digest: string): string => `${ROUGHCUT_DIR}/roughcut-${digest}.json`;
 export const renderUri = (digest: string): string => `${ROUGHCUT_DIR}/roughcut-${digest}.mp4`;
 
-export interface LockInfo { by: string; at: string; digest: string; via?: string; decision?: string }
+export interface LockInfo { by: string; at: string; digest: string; via?: string; decision: string }
 
 export interface RoughCutStatus {
   /** The digest of the cut as the project stands now. */
@@ -938,23 +976,31 @@ export function roughCutStatus(p: AkukoProject, digest: string): RoughCutStatus 
   const current = unit !== undefined && unit.file !== undefined && rendered === digest;
   const waiting = (unit?.tags ?? []).filter((t) => t.startsWith(WAITING_TAG)).map((t) => t.slice(WAITING_TAG.length))
     .map((id) => ({ unit: id, status: p.assets.find((a) => a.id === id)?.status ?? 'missing' }));
-  let lock: LockInfo | undefined;
-  let lockIndex = -1;
+  // Lock notes by a person, with the same rules as lockDecision: never an agent, and someone in people[] when the
+  // project lists people. A clear names the lock it cleared by its decision id, so neither the comments' order (the
+  // fold sorts them by time) nor their times (a clock can be wrong) bring a cleared lock back, and a cleared lock dated
+  // ahead never hides a newer one. The lock that counts is the latest one not cleared (by time; a tie goes to the later
+  // comment); with every one cleared, the latest cleared one is reported.
+  const people = p.people ?? [];
   const comments = unit?.comments ?? [];
-  for (const [i, c] of comments.entries()) {
-    const m = c.decision !== undefined && !isAgentAuthor(c.author) ? LOCK_NOTE.exec(c.text) : null;
-    if (m && (!lock || timeOf(c.ts) >= timeOf(lock.at))) {
-      lock = { by: c.author, at: c.ts, digest: m[1]!.toLowerCase(), ...(m[2] ? { via: m[2] } : {}), decision: c.decision! };
-      lockIndex = i;
-    }
+  const clearOf = (id: string) => comments.find((c) => c.author === 'agent' && c.text.startsWith(`${LOCK_CLEARED} (lock ${id})`));
+  let open: LockInfo | undefined;
+  let closed: { lock: LockInfo; ts: string } | undefined;
+  for (const c of comments) {
+    const person = !isAgentAuthor(c.author) && (people.length === 0 || people.some((x) => x.id === c.author));
+    const m = c.decision !== undefined && person ? LOCK_NOTE.exec(c.text) : null;
+    if (!m) continue;
+    const info: LockInfo = { by: c.author, at: c.ts, digest: m[1]!.toLowerCase(), ...(m[2] ? { via: m[2] } : {}), decision: c.decision! };
+    const clear = clearOf(c.decision!);
+    if (clear) { if (!closed || timeOf(c.ts) >= timeOf(closed.lock.at)) closed = { lock: info, ts: clear.ts }; }
+    else if (!open || timeOf(c.ts) >= timeOf(open.at)) open = info;
   }
+  const lock = open ?? closed?.lock;
   let lockVoid: string | undefined;
-  let cleared = false;
-  if (lock) {
-    // A clear written after the lock: later in the list, or later in time (clocks on two machines can disagree).
-    const clear = comments.find((c, i) => c.author === 'agent' && c.text.startsWith(LOCK_CLEARED) && (i > lockIndex || timeOf(c.ts) >= timeOf(lock!.at)));
-    if (clear) { lockVoid = `it was cleared at ${clear.ts}`; cleared = true; }
-    else if (lock.digest !== digest) lockVoid = 'the cut changed after it was locked';
+  const cleared = open === undefined && closed !== undefined;
+  if (cleared) lockVoid = `it was cleared at ${closed!.ts}`;
+  else if (open) {
+    if (open.digest !== digest) lockVoid = 'the cut changed after it was locked';
     else if (unit!.status !== 'approved') lockVoid = `the rough cut is ${unit!.status} now, not approved`;
     else if (rendered !== digest) lockVoid = 'the rough cut on file is not the locked cut';
   }
@@ -982,7 +1028,7 @@ export function clearLock(p: AkukoProject, s: RoughCutStatus, changes: string[],
   const unit = roughCutUnit(q)!;
   const ts = iso(now);
   const what = s.lock.digest !== s.digest && changes.length ? ` Changed: ${changes.join('; ')}.` : '';
-  const text = `${LOCK_CLEARED}: ${s.lockVoid} (locked by ${s.lock.by} at ${s.lock.at}, cut ${s.lock.digest}).${what} Picture can be locked again once the new rough cut is approved.`;
+  const text = `${LOCK_CLEARED} (lock ${s.lock.decision}): ${s.lockVoid} (locked by ${s.lock.by} at ${s.lock.at}, cut ${s.lock.digest}).${what} Picture can be locked again once the new rough cut is approved.`;
   unit.comments.push(agentComment(text, ts));
   q.project.updated_at = ts;
   return { project: AkukoProjectSchema.parse(q), cleared: true, text };

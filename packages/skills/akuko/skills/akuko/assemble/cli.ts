@@ -33,7 +33,7 @@
  *   --dry-run  print the plan only (and, for roughcut, what would happen); nothing is written.
  */
 
-import { existsSync, readdirSync, readFileSync, statSync } from 'node:fs';
+import { existsSync, readdirSync, readFileSync } from 'node:fs';
 import { mkdir, readFile, writeFile } from 'node:fs/promises';
 import { basename, extname, join, resolve } from 'node:path';
 import { pathToFileURL } from 'node:url';
@@ -46,7 +46,7 @@ import { HandoffError, parseFps } from '../handoff/timecode.ts';
 import { recordChat } from '../review/flags.ts';
 import { describePreview, planPreview, renderPreview, type RenderPreviewOptions } from './preview.ts';
 import {
-  LOCK_REPLY, ROUGHCUT_DIR, ROUGHCUT_ID, ROUGHCUT_NOTICE, RoughCutError, clearLock, cutChanges, cutDigest, cutSummary, describeLock, describeRough,
+  LOCK_REPLY, ROUGHCUT_DIR, ROUGHCUT_ID, ROUGHCUT_NOTICE, RoughCutError, clearLock, cutChanges, cutDigest, cutSummary, describeLock, describeRough, fileStamp, roughCutUnit,
   lockDecision, manifestUri, markWaiting, planRoughCut, recordRender, renderRough, renderUri, renderVerdict, roughCutStatus, sendBackDecisions,
   type RenderRoughOptions, type RoughCutManifest, type RoughOptions, type RoughPlan,
 } from './rough.ts';
@@ -167,6 +167,9 @@ export async function run(argv: string[], opts: RunOptions = {}): Promise<CliRes
   const stateFile = str(opt.get('state'));
   const unitCmd = cmd === 'roughcut' || cmd === 'send-back' || cmd === 'lock';
   if (unitCmd && !dir) return { code: 2, out: `akuko: ${cmd} needs --project <folder>: the reviewable rough cut and picture lock are built for hosts B and C (on claude.ai, use rough for a cut to watch).` };
+  // The cut a lock or send-back is about is the project's own: another frame rate would be another cut, and would void
+  // (and clear) a lock that is still good.
+  if ((cmd === 'lock' || cmd === 'send-back') && opt.has('fps')) return { code: 2, out: `akuko: ${cmd} takes no --fps: it works on the project's own cut, at the project's frame rate.` };
   if (!dir && !stateFile) return { code: 2, out: 'akuko: --project <folder> (or --state <akuko.json> --media <folder> on claude.ai) is required.' };
   try {
     let project: AkukoProject;
@@ -211,7 +214,7 @@ export async function run(argv: string[], opts: RunOptions = {}): Promise<CliRes
     // ── the review unit and picture lock (hosts B and C) ──────────────────
     const projectDir = dir!;
     const { plan, pathOf: withMaster } = await planCut(project, pathOf, projectDir, str(opt.get('fps')));
-    const summary = cutSummary(project, plan, (uri) => { const f = withMaster(uri); return f !== undefined && existsSync(f) ? statSync(f).size : undefined; });
+    const summary = cutSummary(project, plan, (uri) => { const f = withMaster(uri) ?? uri; return existsSync(f) ? fileStamp(f) : undefined; });
     const digest = cutDigest(summary);
     let status = roughCutStatus(project, digest);
     const changes = status.rendered && status.rendered !== digest ? cutChanges(readManifest(projectDir, status.rendered), summary) : [];
@@ -241,7 +244,7 @@ export async function run(argv: string[], opts: RunOptions = {}): Promise<CliRes
       }
       const by = str(opt.get('by'));
       const via = str(opt.get('via'));
-      const at = str(opt.get('at')) ?? now().toISOString().replace(/\.\d{3}Z$/, 'Z');
+      const at = now().toISOString().replace(/\.\d{3}Z$/, 'Z');
       const d = lockDecision(project, status, { said, ...(by ? { by } : {}), ...(via ? { via } : {}), at });
       if (dry) return { code: 0, out: [...lines, where, `Would record: ${JSON.stringify(d)}`].join('\n') };
       const r = await recordChat(project, [d], { dir: projectDir });
@@ -279,9 +282,17 @@ export async function run(argv: string[], opts: RunOptions = {}): Promise<CliRes
     const mf = localPath(projectDir, manifestUri(digest))!;
     await mkdir(join(mf, '..'), { recursive: true });
     await writeFile(mf, `${JSON.stringify(manifest, null, 2)}\n`);
-    // Read again: the render took a while, and the project may have moved on (a fold) in the meantime.
+    // Read again: the render took a while, and the project may have moved on (a fold) in the meantime. If the rough cut
+    // itself changed (a person approved it or sent it back, or another render recorded one), the verdict above no
+    // longer holds: record nothing and say so.
     const h = createLocalHost({ projectDir });
     const fresh = await h.readState();
+    const was = status.unit;
+    const is = roughCutUnit(fresh);
+    const sig = (u: typeof was) => (u ? `${u.status}|${u.file?.uri ?? ''}|${u.tags.filter((t) => t.startsWith('cut:')).join(',')}` : 'none');
+    if (sig(was) !== sig(is)) {
+      return { code: 1, out: [text, ...lines, `Wrote ${r.out}, but the rough cut changed while it rendered (it was ${was ? `${was.status}, ${was.file?.uri ?? 'no file'}` : 'not there'}; it is now ${is ? `${is.status}, ${is.file?.uri ?? 'no file'}` : 'not there'}): nothing was recorded. Run assemble roughcut again to see where it stands.`].join('\n') };
+    }
     const recorded = recordRender(fresh, { digest, seconds: r.seconds, kind: verdict.kind, changes, parts: r.parts, plan, ...(status.unit?.file && status.unit.file.uri !== renderUri(digest) ? { previous: status.unit.file.uri } : {}) }, now());
     await h.writeState(recorded);
     const loud = r.lufs !== undefined ? ` Measured loudness: ${r.lufs} LUFS integrated.` : plan.audio.length > 0 ? ' The loudness could not be measured.' : ' Silent.';
