@@ -116,13 +116,14 @@ describe('evals draft (prep for WP-09)', () => {
     }
   });
 
-  it('has a routing eval for every built stage action, and a stub eval only for assemble', () => {
+  it('has a routing eval for every built stage action, and no stub eval left', () => {
     const doc = JSON.parse(readFileSync(join(HERE, 'evals.json'), 'utf8')) as EvalsDocument;
     const byName = (n: string) => doc.evals.find((e) => e.name === n);
     for (const [name, action, needle] of [
       ['stage-routing-motion', 'motion', /spend line/i],
       ['stage-routing-sound', 'sound', /--voice/],
       ['stage-routing-export', 'export', /approved material only/i],
+      ['stage-routing-assemble', 'assemble', /exact words "lock picture"/],
     ] as const) {
       const e = byName(name);
       assert.ok(e, `${name} exists`);
@@ -134,9 +135,9 @@ describe('evals draft (prep for WP-09)', () => {
     assert.ok(byName('stage-routing-sound')!.assertions.some((a) => /never invents narration/i.test(a)));
     assert.ok(byName('stage-routing-export')!.assertions.some((a) => /FCPXML/.test(a)) && byName('stage-routing-export')!.assertions.some((a) => /no unit or stage status/i.test(a)));
     assert.ok(!byName('stub-action-motion-refusal'), 'the motion stub eval is gone');
-    const stubs = doc.evals.filter((e) => /^Stub ask/.test(e.expected_output));
-    assert.deepEqual(stubs.map((e) => e.action), ['assemble']);
-    assert.ok(/Stub \(WP-02\)/.test(readFileSync(join(ACTIONS_DIR, 'assemble.md'), 'utf8')), 'assemble is still a stub');
+    assert.ok(!byName('stub-action-assemble-refusal'), 'the assemble stub eval is gone');
+    assert.deepEqual(doc.evals.filter((e) => /^Stub ask/.test(e.expected_output)).map((e) => e.action), []);
+    assert.ok(!/Stub \(WP-02\)/.test(readFileSync(join(ACTIONS_DIR, 'assemble.md'), 'utf8')), 'assemble is built, not a stub');
   });
 
   it('states the built behaviour of the keyframes and bible evals', () => {
