@@ -53,6 +53,7 @@ README.md  LEFT-OUT.md  checksums.sha256  export-manifest.json
 1. Ask the frame rate if they have not said (24 is the default; 23.976, 25, 29.97, 30, 50, 59.94 and 60 also work). It sets the timeline and the clip lengths.
 2. Run `export`. Read the person the summary line, **every item in "left out"** and every Note: a clip shorter than its shot, a shot with a gap, a voice-over still waiting for review.
 3. Point them at `README.md` in the export folder and walk the import with them. Do not tell them it imported: you cannot see Resolve. The check is `../handoff/MANUAL-CHECK.md`.
+4. Optional, for the production report: record the film's length with `node --experimental-strip-types ../lib/metrics.ts record <folder> render --what export --seconds <film length>` (best effort; it never fails the export).
 
 ## A project with a master clock (`audio.master`)
 

@@ -25,7 +25,8 @@ import { existsSync, readFileSync } from 'node:fs';
 import { appendFile, readFile } from 'node:fs/promises';
 import { join, resolve } from 'node:path';
 import { pathToFileURL } from 'node:url';
-import { listUnits, type AkukoProject, type Decision } from '../schema/akuko-project.ts';
+import { wantsClip } from '../motion/treatment.ts';
+import { listUnits, type AkukoProject, type Decision, type Shot } from '../schema/akuko-project.ts';
 
 export const METRICS_FILE = 'metrics.jsonl';
 
@@ -34,7 +35,7 @@ export type MetricHost = 'A' | 'B' | 'C';
 export type MetricEvent =
   | { t: string; kind: 'stage-start' | 'stage-end'; stage: string; host: MetricHost }
   | { t: string; kind: 'decision'; unit: string; verdict: 'approve' | 'revise' | 'reject'; round: number; id?: string; stage?: string }
-  | { t: string; kind: 'decision-undone'; id: string }
+  | { t: string; kind: 'decision-undone'; id: string; undo?: string }
   | { t: string; kind: 'spend'; job: string; usd: number; capped: boolean; unit?: string; stage?: string }
   | { t: string; kind: 'render'; what: 'roughcut' | 'preview' | 'export'; seconds: number };
 
@@ -54,7 +55,7 @@ export function isMetricEvent(v: unknown): v is MetricEvent {
     case 'stage-start':
     case 'stage-end': return str(e.stage) && HOSTS.has(e.host as string);
     case 'decision': return str(e.unit) && VERDICTS.has(e.verdict as string) && Number.isInteger(e.round) && (e.round as number) >= 1 && optStr(e.id) && optStr(e.stage);
-    case 'decision-undone': return str(e.id);
+    case 'decision-undone': return str(e.id) && optStr(e.undo);
     case 'spend': return str(e.job) && num(e.usd) && typeof e.capped === 'boolean' && optStr(e.unit) && optStr(e.stage);
     case 'render': return WHATS.has(e.what as string) && num(e.seconds);
     default: return false;
@@ -67,7 +68,7 @@ export function eventKey(e: MetricEvent): string {
     case 'stage-start':
     case 'stage-end': return `${e.kind}|${e.stage}|${e.t}`;
     case 'decision': return e.id ? `decision|${e.id}` : `decision|${e.unit}|${e.verdict}|${e.round}|${e.t}`;
-    case 'decision-undone': return `undone|${e.id}`;
+    case 'decision-undone': return `undone|${e.undo ?? e.id}`;
     case 'spend': return `spend|${e.job}`;
     case 'render': return `render|${e.what}|${e.seconds}|${e.t}`;
   }
@@ -113,6 +114,19 @@ export async function appendMetrics(dir: string, events: MetricEvent[]): Promise
 // Derived events (read-only over the project)
 // ---------------------------------------------------------------------------
 
+/**
+ * Decision ids that are retracted. A retraction (a decision-undone event: `id` is what the undo
+ * reversed, `undo` the undo's own id) stands only while that undo is not itself retracted, so an
+ * undo of an undo brings the original back. A retraction with no `undo` id always stands.
+ */
+export function retractedIds(pairs: { id: string; undo?: string | undefined }[]): Set<string> {
+  const byTarget = new Map<string, (string | undefined)[]>();
+  for (const p of pairs) byTarget.set(p.id, [...(byTarget.get(p.id) ?? []), p.undo]);
+  const retracted = (id: string, seen: Set<string>): boolean =>
+    (byTarget.get(id) ?? []).some((u) => u === undefined || (!seen.has(u) && !retracted(u, new Set([...seen, u]))));
+  return new Set([...byTarget.keys()].filter((id) => retracted(id, new Set([id]))));
+}
+
 const NOTICE_PREFIX = 'Not applied: ';
 const ACTIVE = new Set(['in-progress', 'waiting-spend', 'in-review', 'approved']);
 
@@ -135,7 +149,7 @@ export function decisionEvents(p: AkukoProject): MetricEvent[] {
   }
   const live = p.decisions.filter((d) => !refused.has(d.id)).sort(byTime);
   const undoes = live.filter((d): d is Extract<Decision, { action: 'undo' }> => d.action === 'undo');
-  const undone = new Set(undoes.map((d) => d.undoes));
+  const undone = retractedIds(undoes.map((d) => ({ id: d.undoes, undo: d.id })));
   const sends = new Map<string, number>();
   const out: MetricEvent[] = [];
   for (const d of live) {
@@ -147,7 +161,7 @@ export function decisionEvents(p: AkukoProject): MetricEvent[] {
       if (!undone.has(d.id)) sends.set(key, (sends.get(key) ?? 0) + 1);
     } else if (d.action === 'decline-spend') out.push({ ...base, verdict: 'reject', round: 1 });
   }
-  for (const u of undoes) out.push({ t: u.at, kind: 'decision-undone', id: u.undoes });
+  for (const u of undoes) out.push({ t: u.at, kind: 'decision-undone', id: u.undoes, undo: u.id });
   return out;
 }
 
@@ -278,7 +292,7 @@ export function summarize(events: MetricEvent[], opts: { finishedSeconds?: numbe
     const rec = stageMap.get(e.stage) ?? { stage: e.stage, hours: 0, runs: 0, open: false, before_metrics: false };
     stageMap.set(e.stage, rec);
     if (e.kind === 'stage-start') {
-      if (!starts.has(e.stage)) { starts.set(e.stage, Date.parse(e.t)); rec.runs++; }
+      if (!starts.has(e.stage)) { starts.set(e.stage, Date.parse(e.t)); rec.runs++; rec.before_metrics = false; }
     } else if (starts.has(e.stage)) {
       rec.hours += (Date.parse(e.t) - starts.get(e.stage)!) / 3.6e6;
       starts.delete(e.stage);
@@ -290,7 +304,7 @@ export function summarize(events: MetricEvent[], opts: { finishedSeconds?: numbe
     rec.open = true;
   }
 
-  const undone = new Set(sorted.filter((e): e is Extract<MetricEvent, { kind: 'decision-undone' }> => e.kind === 'decision-undone').map((e) => e.id));
+  const undone = retractedIds(sorted.filter((e): e is Extract<MetricEvent, { kind: 'decision-undone' }> => e.kind === 'decision-undone'));
   const seenDecisions = new Set<string>();
   const unitMap = new Map<string, UnitRounds>();
   const sends = new Map<string, number>();
@@ -347,7 +361,7 @@ export function summarize(events: MetricEvent[], opts: { finishedSeconds?: numbe
 /**
  * Seconds of finished film in a project, when no export render says. A shot's own
  * status is its sketch approval (lib/state.md), so it is finished only when its
- * final picture unit is approved: `<shot>_clip` when the shot has a clip unit,
+ * final picture unit is approved: `<shot>_clip` when the shot wants a clip (`wantsClip`),
  * else `<shot>_keyframe`. Removed shots don't count. Null when none is finished.
  */
 export function finishedSeconds(p: AkukoProject): number | null {
@@ -356,7 +370,7 @@ export function finishedSeconds(p: AkukoProject): number | null {
     .filter((r) => r.kind === 'shot')
     .reduce((s, r) => {
       const id = r.unit.id;
-      const final = status.has(`${id}_clip`) ? `${id}_clip` : `${id}_keyframe`;
+      const final = wantsClip(r.unit as Shot) ? `${id}_clip` : `${id}_keyframe`;
       return status.get(final) === 'approved' ? s + ((r.unit as { duration_s?: number }).duration_s ?? 0) : s;
     }, 0);
   return total > 0 ? total : null;

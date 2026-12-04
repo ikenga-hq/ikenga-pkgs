@@ -31,7 +31,7 @@ function fixture(): AkukoProject {
   const base = tinyProject();
   return AkukoProjectSchema.parse({
     ...base,
-    shots: base.shots.map((s, i) => ({ ...s, duration_s: i === 0 ? 20 : 40 })),
+    shots: base.shots.map((s, i) => ({ ...s, duration_s: i === 0 ? 20 : 40, ...(i === 0 ? { treatment: 'still' as const } : {}) })),
     assets: [
       ...base.assets,
       { id: 'sc1_sh1_keyframe', stage: 'keyframes', status: 'approved', kind: 'keyframe', owner: 'sc1_sh1' },
@@ -160,10 +160,33 @@ describe('decision events stay right across syncs', () => {
     assert.equal(u.rounds, 1);
   });
 
+  it('an undo of an undo brings the decision back (one round)', () => {
+    const d1 = dec('approve', 'sc1_sh1', '12:00');
+    const u1 = dec('undo', 'sc1_sh1', '12:10', { undoes: d1.id });
+    const u2 = dec('undo', 'sc1_sh1', '12:20', { undoes: u1.id });
+    let log = sync(proj([d1, u1]), [], at('12:11'));
+    assert.equal(summarize(log).units.length, 0);
+    log = sync(proj([d1, u1, u2]), log, at('12:21'));
+    const u = summarize(log).units.find((x) => x.unit === 'sc1_sh1')!;
+    assert.deepEqual([u.rounds, u.approved], [1, true]);
+    assert.equal(summarize(decisionEvents(proj([d1, u1, u2]))).units[0]!.approved, true, 'same from a single read');
+  });
+
   it('ledger entries without an id do not collapse into one spend event', () => {
     const e = (ts: string) => ({ ts, provider: 'p', unit: 'sc1_sh1', job: 'j', estimate: 0.1, actual: 0.1, status: 'done' as const });
     const p = AkukoProjectSchema.parse({ ...base, budget: { cap: 5, currency: 'USD', spent: 0.2 }, ledger: [e(at('10:00')), e(at('10:00'))] });
     assert.equal(new Set(spendEvents(p).map(eventKey)).size, 2);
+  });
+});
+
+describe('stage time after a reopen', () => {
+  it('a stage first seen finished shows real hours once it reopens', () => {
+    const log: MetricEvent[] = [
+      { t: at('09:00'), kind: 'stage-end', stage: 'sketch', host: 'B' },
+      { t: at('10:00'), kind: 'stage-start', stage: 'sketch', host: 'B' },
+      { t: at('12:00'), kind: 'stage-end', stage: 'sketch', host: 'B' },
+    ];
+    assert.deepEqual(summarize(log).stages, [{ stage: 'sketch', hours: 2, runs: 1, open: false, before_metrics: false }]);
   });
 });
 
@@ -173,6 +196,9 @@ describe('finished seconds', () => {
     const p = fixture();
     p.assets.find((a) => a.id === 'sc1_sh2_clip')!.status = 'pending-review';
     assert.equal(finishedSeconds(p), 20, 'sc1_sh2 has a clip that is not approved, so its approved key frame is not enough');
+    const idle = fixture();
+    idle.shots[1]!.treatment = 'still';
+    assert.equal(finishedSeconds(idle), 60, 'a still shot is finished by its key frame, though an idle clip unit is kept');
     const sketchOnly = tinyProject({ shots: tinyProject().shots.map((s) => ({ ...s, duration_s: 30 })) });
     assert.equal(finishedSeconds(sketchOnly), null, 'approved sketches alone are not a finished film');
   });
