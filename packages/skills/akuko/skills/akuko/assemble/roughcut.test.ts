@@ -430,7 +430,7 @@ describe('roughcut: a cut that cannot be read never clears a lock', () => {
     assert.equal((await cli('lock', '--said', LOCK_REPLY)).code, 0);
     const r = await cli('roughcut', '--fps', '25');
     assert.equal(r.code, 2);
-    assert.match(r.out, /takes no --fps while a picture lock is recorded/);
+    assert.match(r.out, /takes no --fps other than the project's own \(project\.fps is not set\) while a picture lock is recorded/);
     assert.match((await cli('lock')).out, /Picture is LOCKED/);
   });
 
@@ -467,5 +467,43 @@ describe('roughcut: a cut that cannot be read never clears a lock', () => {
     assert.equal((await cli('roughcut')).code, 0);
     assert.ok(existsSync(join(parts, 'fresh.partial')), 'another render\'s copy in flight is left alone');
     assert.ok(!existsSync(join(parts, 'old.partial')));
+  });
+});
+
+describe('roughcut: dry runs and the project frame rate', () => {
+  it('a dry run names each lock it would clear, an older one too, while the latest stays in force', async () => {
+    const { dir, cli, approve, state, unit } = await setup();
+    assert.equal((await cli('roughcut')).code, 0);
+    await approve(ROUGHCUT_ID);
+    assert.equal((await cli('lock', '--said', LOCK_REPLY)).code, 0);
+    // An older lock written by hand on another cut.
+    const p = await state();
+    const older = '00000000-0000-4000-8000-0000000000b1';
+    p.assets.find((a) => a.id === ROUGHCUT_ID)!.comments.unshift({ ts: '2026-01-01T00:00:00Z', stage: 'assemble', author: 'you', text: 'lock picture · cut 00000000000000bb', decision: older });
+    await createLocalHost({ projectDir: dir }).writeState(AkukoProjectSchema.parse(p));
+    const before = (await unit())!.comments.length;
+    const dry = await cli('lock', '--dry-run');
+    assert.equal(dry.code, 0, dry.out);
+    assert.ok(dry.out.includes(`Would write on the rough cut: picture lock cleared (lock ${older}): the cut changed after it was locked.`), dry.out);
+    assert.doesNotMatch(dry.out, /undefined/);
+    assert.match(dry.out, /Picture is LOCKED/);
+    assert.equal((await unit())!.comments.length, before, 'a dry run writes nothing');
+  });
+
+  it('roughcut --fps at the project\'s own frame rate is allowed while picture is locked; another is refused', async () => {
+    const { dir, cli, approve, state } = await setup();
+    const p = await state();
+    p.project.fps = '24';
+    await createLocalHost({ projectDir: dir }).writeState(AkukoProjectSchema.parse(p));
+    assert.equal((await cli('roughcut')).code, 0);
+    await approve(ROUGHCUT_ID);
+    assert.equal((await cli('lock', '--said', LOCK_REPLY)).code, 0);
+    const same = await cli('roughcut', '--fps', '24');
+    assert.equal(same.code, 0, same.out);
+    assert.match(same.out, /nothing to render/);
+    assert.match(same.out, /Picture is LOCKED/);
+    const other = await cli('roughcut', '--fps', '25');
+    assert.equal(other.code, 2);
+    assert.match((await cli('lock')).out, /Picture is LOCKED/);
   });
 });

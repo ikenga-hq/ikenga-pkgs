@@ -227,8 +227,13 @@ export async function run(argv: string[], opts: RunOptions = {}): Promise<CliRes
     let status = roughCutStatus(project, digest);
     const unknown = [...plan.problems, ...[...unreadable].map((u) => `${u} cannot be read`)];
     const uncheckable = unknown.length > 0 ? `Picture lock status cannot be checked: ${unknown.join('; ')}.` : undefined;
-    if (cmd === 'roughcut' && opt.has('fps') && (status.locked || status.voidLocks.length > 0)) {
-      return { code: 2, out: 'akuko: roughcut takes no --fps while a picture lock is recorded: the lock is on the project\'s own cut, and another frame rate would be another cut.' };
+    // An --fps that is the project's own frame rate changes nothing; any other (or any, when project.fps is unset) would
+    // make another cut than the one a recorded lock is on.
+    const fpsFlag = str(opt.get('fps'));
+    const ownFps = project.project.fps;
+    const otherFps = opt.has('fps') && (fpsFlag === undefined || ownFps === undefined || parseFps(fpsFlag).label !== parseFps(ownFps).label);
+    if (cmd === 'roughcut' && otherFps && (status.locked || status.voidLocks.length > 0)) {
+      return { code: 2, out: `akuko: roughcut takes no --fps other than the project's own${ownFps ? ` (${ownFps})` : ' (project.fps is not set)'} while a picture lock is recorded: the lock is on the project's own cut, and another frame rate would be another cut.` };
     }
     const changes = status.rendered && status.rendered !== digest ? cutChanges(readManifest(projectDir, status.rendered), summary) : [];
     const lines: string[] = [];
@@ -239,7 +244,7 @@ export async function run(argv: string[], opts: RunOptions = {}): Promise<CliRes
     const lockUnknown = uncheckable !== undefined && status.lock !== undefined;
     if (lockUnknown) lines.push(`${uncheckable} The lock is kept as it is; nothing was cleared.`);
     else if (status.clearDue) {
-      if (dry) lines.push(`Would write on the rough cut: picture lock cleared (${status.lockVoid}).`);
+      if (dry) lines.push(...status.voidLocks.map(({ lock, why }) => `Would write on the rough cut: picture lock cleared (lock ${lock.decision}): ${why}.`));
       else {
         const c = clearLock(project, status, changes, now());
         project = c.project;
