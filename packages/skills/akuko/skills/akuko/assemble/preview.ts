@@ -14,7 +14,7 @@
  *     with ffmpeg; silent.
  *
  * It is a **preview, never a review unit**: it writes no unit, no asset, no decision, and nothing in `akuko.json`;
- * it never marks a stage done. The rough cut with sound is `rough.ts`; picture lock is not built. No provider, no
+ * it never marks a stage done. The rough cut with sound, its review and picture lock are `rough.ts`. No provider, no
  * spend gate, no network.
  */
 
@@ -32,7 +32,7 @@ import { DRIFT_PX, DRIFT_PY, DRIFT_SCALE, PULL, PUSH, parseMotionNote } from '..
 
 /** Every preview says this, so nobody mistakes it for a stage output. */
 export const PREVIEW_NOTICE =
-  'Preview only: not a review unit and not saved to the project. Nothing in akuko.json changed and no stage moved. For a rough cut with sound run assemble rough; picture lock is not built yet.';
+  'Preview only: not a review unit and not saved to the project. Nothing in akuko.json changed and no stage moved. For a rough cut with sound run assemble rough; to put the cut up for review, assemble roughcut.';
 
 export interface PreviewSegment {
   n: number;

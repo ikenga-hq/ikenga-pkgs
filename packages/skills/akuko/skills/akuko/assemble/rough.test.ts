@@ -16,7 +16,7 @@ import { parseFps } from '../handoff/timecode.ts';
 import { PUSH } from '../motion/moves.ts';
 import { run } from './cli.ts';
 import {
-  ROUGH_NOTICE, audioGraph, clipArgs, describeRough, filterFileArgs, filterFileOrder, parseIntegratedLufs, planRough, renderRough, runWithFilterFile, type RoughRunner,
+  ROUGH_NOTICE, audioGraph, clipArgs, describeRough, filterFileArgs, filterFileOrder, parseIntegratedLufs, planRough, planRoughCut, renderRough, runWithFilterFile, type RoughRunner,
 } from './rough.ts';
 
 const here = (p: string) => fileURLToPath(new URL(p, import.meta.url));
@@ -35,10 +35,10 @@ function material(): AkukoProject {
   const p = fixture();
   for (const s of p.shots) {
     if (s.id === 'sc2_sh4') continue;
-    p.assets.push(asset(`${s.id}_keyframe`, 'keyframe', s.id, s.id === 'sc2_sh3' ? 'pending-review' : 'approved', `keyframes/${s.id}.png`));
+    p.assets.push(asset(`${s.id}_keyframe`, 'keyframe', s.id, s.id === 'sc2_sh3' ? 'pending-review' : 'approved', `keyframes/${s.id}.png`, 'keyframes', ['keyframe']));
   }
-  p.assets.push(asset('sc1_sh1_clip', 'clip', 'sc1_sh1', 'approved', 'motion/sc1_sh1.mp4', 'motion'));
-  p.assets.push(asset('sc1_sh2_clip', 'clip', 'sc1_sh2', 'approved', 'motion/sc1_sh2.mp4', 'motion'));
+  p.assets.push(asset('sc1_sh1_clip', 'clip', 'sc1_sh1', 'approved', 'motion/sc1_sh1.mp4', 'motion', ['clip']));
+  p.assets.push(asset('sc1_sh2_clip', 'clip', 'sc1_sh2', 'approved', 'motion/sc1_sh2.mp4', 'motion', ['clip']));
   for (const [shot, status] of [['sc1_sh1', 'approved'], ['sc2_sh1', 'approved'], ['sc1_sh3', 'pending-review']] as const) {
     p.assets.push(asset(`${shot}_vo`, 'vo', shot, status, `audio/vo/${shot}.wav`, 'sound', ['vo']));
   }
@@ -256,14 +256,14 @@ describe('assemble rough: the project\'s own music and effects', () => {
     assert.equal(plan.audio.filter((a) => a.origin === 'project').length, 0);
   });
 
-  it('on the master clock the project\'s beds are covered by the master (as in the export); flags still go on top', () => {
+  it('on the master clock the project\'s beds are covered by the master (as in the export); flags still go on top', async () => {
     const p = material();
     p.audio.master = { uri: '../master.wav', duration_s: 10, sample_rate: 48000, start_tc: '00:00:00:00' };
     p.shots = p.shots.slice(0, 2);
     p.shots[0]!.film = { in_s: 0, out_s: 5 };
     p.shots[1]!.film = { in_s: 5, out_s: 10 };
     p.assets.push(bed('film_music_1', 'music', 'film'), bed('sc1_sh1_sfx_1', 'sfx', 'shot:sc1_sh1'), bed('sc1_sfx_1', 'sfx', 'scene:sc1', 'pending-review'));
-    const plan = planRough(AkukoProjectSchema.parse(p), { fps: FPS, sfx: [{ file: 'door.wav', shot: 'sc1_sh2' }] });
+    const plan = await planRoughCut(AkukoProjectSchema.parse(p), { fps: FPS, sfx: [{ file: 'door.wav', shot: 'sc1_sh2' }] });
     assert.deepEqual(plan.audio.map((a) => [a.role, a.origin ?? '']), [['master', ''], ['sfx', 'flag']]);
     assert.deepEqual(plan.notLaid.map((n) => [n.asset, n.why]), [
       ['film_music_1', 'approved; covered by the master audio, which is laid whole'],
@@ -284,8 +284,8 @@ describe('assemble rough: a project with audio.master', () => {
     return AkukoProjectSchema.parse(p);
   }
 
-  it('cuts on the master clock: shots at film time, black gaps, the master whole and untouched, takes covered', () => {
-    const plan = planRough(withMaster(), { fps: FPS, lengthOf });
+  it('cuts on the master clock: shots at film time, black gaps, the master whole and untouched, takes covered', async () => {
+    const plan = await planRoughCut(withMaster(), { fps: FPS, lengthOf });
     assert.equal(plan.mode, 'master');
     assert.equal(plan.seconds, 10);
     assert.deepEqual(plan.segments.map((s) => [s.shot, s.at, s.frames, s.source]), [['', 0, 24, 'black'], ['sc1_sh1', 24, 72, 'clip'], ['sc1_sh2', 96, 72, 'clip'], ['', 168, 72, 'black']]);
@@ -295,7 +295,8 @@ describe('assemble rough: a project with audio.master', () => {
     assert.match(plan.warnings.join(' '), /covered by the master/);
     assert.match(plan.leftOut.map((l) => l.why).join(' '), /no film time/);
     assert.equal(audioGraph(plan)!.trim(), '[1]atrim=0:10,asetpts=N/SR/TB,aformat=channel_layouts=stereo,aresample=48000[a0];\n[a0]apad,atrim=0:10[mix]', 'the master alone: no loudnorm, no limiter');
-    const missing = planRough(withMaster(), { fps: FPS, masterExists: false });
+    const missing = await planRoughCut(withMaster(), { fps: FPS, masterExists: false });
+    assert.throws(() => planRough(withMaster(), { fps: FPS }), /placed by the export's own plan/, 'a master-clock project is never placed by its own code');
     assert.match(missing.problems[0]!, /master audio is missing/);
   });
 });
