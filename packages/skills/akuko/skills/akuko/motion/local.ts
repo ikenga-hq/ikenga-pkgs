@@ -135,7 +135,7 @@ export function ensureTypography(project: AkukoProject, now: string): { project:
 // ── planning ─────────────────────────────────────────────────────────────
 
 /** Code points the vendored fonts (latin and latin-ext subsets) cover: Latin letters with their marks, the Yoruba and Igbo dot-below letters, general punctuation. */
-const COVERED = [[0x20, 0x24f], [0x2b0, 0x2ff], [0x300, 0x36f], [0x1e00, 0x1eff], [0x2000, 0x206f], [0x20a0, 0x20bf], [0x2113, 0x2113], [0x2212, 0x2212], [0xfeff, 0xfeff]] as const;
+const COVERED = [[0x20, 0x24f], [0x2b0, 0x2ff], [0x300, 0x301], [0x303, 0x304], [0x308, 0x309], [0x323, 0x323], [0x329, 0x329], [0x1e00, 0x1eff], [0x2000, 0x206f], [0x20a0, 0x20bf], [0x2113, 0x2113], [0x2212, 0x2212], [0xfeff, 0xfeff]] as const;
 
 /** One warning per line whose text has characters the vendored fonts do not have (Greek, Cyrillic, Arabic, CJK...): they would fall back to another font. */
 export function glyphWarnings(text: string): string[] {
@@ -199,11 +199,15 @@ export function beatTimes(g: BeatGrid): number[] {
   if (g.beats_s && g.beats_s.length > 0) return [...g.beats_s];
   // Each bar is split by its own length (a tempo change moves the next downbeat), into as many beats as the tempo says it holds.
   const beat = 60 / g.bpm;
+  const ds = g.downbeats_s;
+  const bars = ds.slice(1).map((d, i) => d - ds[i]!).sort((a, b) => a - b);
+  // The meter is worked out once, from the median bar, so a bar that is a little off does not gain or lose a beat.
+  const raw = (bars.length ? bars[Math.floor(bars.length / 2)]! : beat * 4) / beat;
+  const perBar = Math.abs(raw - Math.round(raw)) <= 0.15 ? Math.max(1, Math.round(raw)) : 4; // a bar that is not a whole number of beats is read as 4/4
   const out: number[] = [];
-  g.downbeats_s.forEach((d, i) => {
-    const end = g.downbeats_s[i + 1] ?? d + (d - (g.downbeats_s[i - 1] ?? d - beat * 4));
-    const n = Math.max(1, Math.round((end - d) / beat));
-    for (let k = 0; k < n; k++) out.push(d + ((end - d) * k) / n);
+  ds.forEach((d, i) => {
+    const end = ds[i + 1] ?? d + (d - (ds[i - 1] ?? d - beat * perBar));
+    for (let k = 0; k < perBar; k++) out.push(d + ((end - d) * k) / perBar);
   });
   return out;
 }

@@ -22,6 +22,7 @@
  */
 
 import { STAGES, removedAt, type AkukoProject, type Asset, type AudioLine, type Shot, type StageState } from '../schema/akuko-project.ts';
+import { parseFps } from '../handoff/timecode.ts';
 import { isTypography, localTreatmentOf, wantsClip } from './treatment.ts';
 
 export const MOTION_STAGE = 'motion' as const;
@@ -85,8 +86,17 @@ const LYRIC = /^lyric-\d+$/;
 export function wantsLocalClip(p: AkukoProject, shot: Shot): boolean {
   const t = localTreatmentOf(shot);
   if (t === undefined || shot.film === undefined) return false;
+  // The same frame rule as `planLocal`: the shot needs at least one whole frame, and a line must cover at least one of its frames.
+  const fps = parseFps(p.project.fps ?? undefined);
+  const fr = (s: number): number => Math.floor(s * (fps.den / fps.num) + 0.5 + 1e-9);
+  const inF = fr(shot.film.in_s);
+  const slot = fr(shot.film.out_s) - inF;
+  if (slot < 1) return false;
   if (t === 'visualizer') return true;
-  return (p.audio.lines ?? []).some((l) => LYRIC.test(l.id) && (l.text ?? '').trim() !== '' && l.film_out_s > shot.film!.in_s && l.film_in_s < shot.film!.out_s);
+  return (p.audio.lines ?? []).some((l) => {
+    if (!LYRIC.test(l.id) || (l.text ?? '').trim() === '' || !(l.film_out_s > shot.film!.in_s && l.film_in_s < shot.film!.out_s)) return false;
+    return Math.min(slot, fr(l.film_out_s) - inF) - Math.max(0, fr(l.film_in_s) - inF) >= 1;
+  });
 }
 
 /** A shot's part: its own, else its scene's. */

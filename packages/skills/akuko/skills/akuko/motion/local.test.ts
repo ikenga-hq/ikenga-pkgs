@@ -31,6 +31,7 @@ import { motionRollup } from './stage.ts';
 import {
   DEFAULT_TYPE_STYLE, TYPOGRAPHY_ID, beatTimes, glyphWarnings, ensureTypography, planLocal, runLocal, tweenValueAt, typeStyleNotes, typeStyleOf, typographyOf, type LocalUnitPlan,
 } from './local.ts';
+import { render } from '../engines/hyperframes/cli.ts';
 import { estimateFilm } from '../setup/estimate.ts';
 import { isTypography, localTreatmentOf, treatmentOf, wantsClip, wantsMove } from './treatment.ts';
 
@@ -543,6 +544,22 @@ describe('review fixes: the motion stage, the type style, short renders, clipped
   it('warns about characters the vendored fonts do not cover, and covers Yoruba and Igbo', () => {
     assert.deepEqual(glyphWarnings('Ẹ̀gbẹ́ ọmọ ń yọ, Ịgbo ụlọ'), []);
     assert.equal(glyphWarnings('日本語 lyrics').length, 1);
+    assert.equal(glyphWarnings('ė').length, 1, 'a decomposed mark the subsets do not declare is warned about');
+  });
+
+  it('a shot a line overlaps by less than a frame is not left waiting for a card (the stage can approve)', async () => {
+    const { host, grid } = await songProject();
+    const p = await host.readState();
+    const shot = planLocal(p, { grid }).units.find((u) => u.treatment === 'lyric-card')!;
+    const q = structuredClone(p);
+    q.audio.lines = [{ id: 'lyric-1', kind: 'spoken', film_in_s: shot.film.in_s - 3, film_out_s: shot.film.in_s + 0.01, text: 'tail of a line' }] as never;
+    assert.equal(planLocal(q, { grid, only: [shot.shot] }).units[0]!.cards.length, 0, 'planLocal drops the sliver');
+    assert.equal(motionRollup(q).unplanned.includes(shot.unit), false, 'and the stage does not wait for it');
+  });
+
+  it('a bar that is not a whole number of beats still gets the same meter as the others', () => {
+    const b = beatTimes({ bpm: 120, downbeats_s: [0, 2, 4, 6.4, 8.8] } as BeatGrid);
+    assert.equal(b.filter((t) => t >= 4 && t < 6.4).length, 4, 'a 2.4 s bar at 120 bpm has 4 beats, not 5');
   });
 
   it('the beat times split each bar by its own length, and a lyric-card shot at the very end of the song is whole', () => {
@@ -583,8 +600,11 @@ describe('real render', { skip: process.env.AKUKO_REAL_RENDER === undefined }, (
     const { dir, host, grid } = await songProject();
     const only = (u: LocalUnitPlan[], t: string) => u.find((x) => x.treatment === t)!.shot;
     const units = planLocal(await host.readState(), { grid }).units;
-    const r = await runLocal(host, { projectDir: dir, grid, only: [only(units, 'lyric-card'), only(units, 'visualizer')], engine: { bin: process.env.AKUKO_HYPERFRAMES_BIN! } });
+    const reported: { frames: number | null; want: number }[] = [];
+    const real = async (d: string, o: Parameters<typeof render>[1], e?: Parameters<typeof render>[2]) => { const res = await render(d, o, e); const u = units.find((x) => o.output.includes(x.shot)); if (u) reported.push({ frames: res.frames, want: u.frames }); return res; };
+    const r = await runLocal(host, { projectDir: dir, grid, only: [only(units, 'lyric-card'), only(units, 'visualizer')], render: real as never, engine: { bin: process.env.AKUKO_HYPERFRAMES_BIN! } });
     assert.equal(r.rendered.length, 2, JSON.stringify(r));
+    for (const x of reported) assert.ok(x.frames === null || x.frames === x.want, `frames ${x.frames} vs ${x.want}`);
     const p = await host.readState();
     for (const id of r.rendered) assert.ok((await readFile(join(dir, ...p.assets.find((a) => a.id === id)!.file!.uri.split('/')))).length > 1000);
     assert.deepEqual(p.ledger, []);
