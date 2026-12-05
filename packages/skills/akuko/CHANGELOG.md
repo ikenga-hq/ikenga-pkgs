@@ -1,5 +1,15 @@
 # @ikenga/skill-akuko
 
+## 0.7.0
+
+### Minor Changes
+
+- [#251](https://github.com/ikenga-hq/ikenga-pkgs/pull/251) [`3681766`](https://github.com/ikenga-hq/ikenga-pkgs/commit/36817663a100252ed92745ef125f75f1d4577896) Thanks [@nedjamez](https://github.com/nedjamez)! - A `music-video` profile: the song is the spine. `breakdown/cli.ts new --profile music-video`, then `intake --route song` records the master audio as the clock, the lyrics as timed lines (`audio.lines[]`, ids `lyric-<n>`) and a beat grid (tempo, bar starts, sections) kept beside `akuko.json` as `audio/beat-grid.json` and reviewed at intake. The grid comes from `studio-beat-detect` (librosa), or by hand (`--bpm`, `--first-bar`, or `--grid <json>`), and the sections from the person's song map. `plan` and `apply` cut each section into a scene and its bars into shots (`s<N>_b<M>`, 1, 2 or 4 bars, every cut on a bar, none longer than the model clip limit), each with its film time and the lyric lines that start in it; re-running changes nothing. The same stages, bibles, board, rough cut and Resolve handoff follow unchanged. Deliveries: a 16:9 master and a planned 9:16 reframe. `doctor` reports a missing librosa and how to go on without it. The film profile is unchanged.
+
+- [#248](https://github.com/ikenga-hq/ikenga-pkgs/pull/248) [`2d00949`](https://github.com/ikenga-hq/ikenga-pkgs/commit/2d009492d194fca94f54b0764ddd6a56b6956f5f) Thanks [@nedjamez](https://github.com/nedjamez)! - Project metrics and a production report. Every project folder can keep an append-only `metrics.jsonl` (stage start and end, decisions with their review round, spend, renders), kept in step from the spend ledger, the folded decisions and the stage states; writing it never blocks or fails an action. `/akuko status --report` writes a one-page `production-report.html`: cost per finished minute, hours per stage, review rounds per unit, regenerations and cap hits. Nothing in `akuko.json` changes and the report names no one.
+
+- [#249](https://github.com/ikenga-hq/ikenga-pkgs/pull/249) [`357a89e`](https://github.com/ikenga-hq/ikenga-pkgs/commit/357a89e0950cc34d390b78cdcc8124295b45a9e1) Thanks [@nedjamez](https://github.com/nedjamez)! - A reviewable rough cut and picture lock. On the master clock the rough cut is now placed by the export's own plan, so every shot and card sits on the same frame as in the FCPXML, with approved cards and lip-syncs cut in. `assemble roughcut` renders the project's cut and records it as one review unit, `roughcut`, at pending-review: only a person approves it or sends it back, and a render never replaces a cut someone is reviewing or has approved. `assemble send-back` returns one shot's picture to its own stage in the person's words; the next render re-renders only that span and says what changed. `assemble lock` records picture lock only on the person's exact words "lock picture", on the approved rough cut, and the lock stops being in force when the cut changes.
+
 ## 0.6.0
 
 ### Minor Changes
