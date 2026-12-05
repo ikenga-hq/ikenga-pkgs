@@ -40,6 +40,8 @@ allowance gate (§Allowance), which asks for an OK of every wave the same way.
 
 ## The gate, in order
 
+Callers that refuse a job at the cap can log it for the production report: `node --experimental-strip-types lib/metrics.ts record <project> spend --job <id> --usd 0 --capped` (best effort; it never fails the refusal).
+
 `gate.run(job)` is the only code that calls a provider's `submit()`. Every
 provider is sealed (`sealProvider()`), so calling `submit()` directly throws
 `SpendGateBypassError`. A test scans every non-test source file, fixtures

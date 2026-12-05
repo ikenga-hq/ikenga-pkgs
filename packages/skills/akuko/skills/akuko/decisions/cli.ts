@@ -51,6 +51,7 @@ import { foldDecisions } from './fold.ts';
 import { GateError, gateStatus, gateStatuses, signGate, type GateStatus } from './gates.ts';
 import { readIkengaStore } from './ikenga.ts';
 import { appendDecisions, parseJsonl, readJsonlStore } from './jsonl.ts';
+import { syncMetrics } from '../lib/metrics.ts';
 
 const SKILL = join(dirname(fileURLToPath(import.meta.url)), '..');
 
@@ -114,6 +115,7 @@ export async function main(argv: string[]): Promise<number> {
     const warnings: string[] = [];
     const { project, report } = foldDecisions(await host.readState(), read.decisions, { conformed: conformedFrom(opt.conformed, dir, warnings) });
     if (report.changed && !opt['dry-run']) await host.writeState(project);
+    if (!opt['dry-run']) await syncMetrics(dir, project, { host: iframe !== undefined ? 'C' : 'B' }); // best effort: never fails the fold
     console.log(JSON.stringify({ report, invalid: read.invalid, cursor: read.cursor, wrote: report.changed && !opt['dry-run'], warnings }, null, 2));
     return 0;
   }

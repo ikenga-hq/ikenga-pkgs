@@ -77,6 +77,8 @@ Steps:
 3. **Render**: the same without `--dry-run` writes `<project>/cut/rough/rough-cut.mp4` (`--out <file>` to put it elsewhere). Without ffmpeg it writes nothing and says so; the plan is still the answer. The command passes the mix to ffmpeg as a file, `-/filter_complex` on FFmpeg 7 and later, `-filter_complex_script` on older builds, and tries the other if the first is refused.
 4. **Hand it over** with the notice and the measured loudness. You cannot hear it: say the person must listen for levels, the ducking and anything that clashes. Picture lock is not built yet; offer `/akuko export` for an editable timeline.
 
+Optional, for the production report: after a render, `node --experimental-strip-types ../lib/metrics.ts record <folder> render --what roughcut --seconds <length>` (`preview` likewise); best effort, it never fails the render.
+
 **Host A (claude.ai).** As for the preview: save the project to a file, download each approved clip, key frame, voice-over take, music and effect into one folder named `<asset id>.<ext>` (or its file name), and run `../assemble/cli.ts rough --state <file> --media <folder> [--out <file>]` with any bed flags. Hand the MP4 over as a download; do not store it with `storeAsset()` and do not add it to the project.
 
 ## Rules it inherits
