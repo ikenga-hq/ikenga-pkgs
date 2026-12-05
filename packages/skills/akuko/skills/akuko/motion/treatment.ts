@@ -29,7 +29,7 @@ export const DEFAULT_TREATMENT: Readonly<Record<ShotTier, ShotTreatment>> = {
  * One shape for all of them (WP-32), so a caller can never pass a shot without `source` to one helper and with it
  * to another and get two answers.
  */
-export type TreatmentInput = Pick<Shot, 'treatment' | 'tier' | 'intent'> & { source?: { kind?: string } | undefined };
+export type TreatmentInput = Partial<Pick<Shot, 'id'>> & Pick<Shot, 'treatment' | 'tier' | 'intent'> & { source?: { kind?: string } | undefined };
 
 /**
  * Treatments rendered on this machine with HyperFrames, at no provider spend. They are not values of
@@ -42,15 +42,24 @@ export type TreatmentInput = Pick<Shot, 'treatment' | 'tier' | 'intent'> & { sou
 export const LOCAL_TREATMENTS = ['lyric-card', 'visualizer'] as const;
 export type LocalTreatment = (typeof LOCAL_TREATMENTS)[number];
 
+/**
+ * A music-video shot id (`s<N>_b<M>`, `breakdown/song.ts`). Local treatments belong to the music-video profile, and a
+ * shot carries no profile of its own, so its id is what says so: a film's `intent` of "visualizer" is just words.
+ */
+export const SONG_SHOT = /^s\d+_b\d+[A-Z]?$/;
+
 /** The local treatment a shot gets, if any. An explicit `treatment` (a person's word) always wins, so `treat --as still` opts out. */
-export function localTreatmentOf(shot: Pick<TreatmentInput, 'treatment' | 'intent'>): LocalTreatment | undefined {
+export function localTreatmentOf(shot: Pick<TreatmentInput, 'id' | 'treatment' | 'intent'>): LocalTreatment | undefined {
   if (shot.treatment !== undefined) return undefined;
+  if (shot.id !== undefined && !SONG_SHOT.test(shot.id)) return undefined;
   return (LOCAL_TREATMENTS as readonly string[]).includes(shot.intent ?? '') ? (shot.intent as LocalTreatment) : undefined;
 }
 
 /** A bible entry that holds the lyric cards' type style, not a look: no images, and never part of a key frame's prompt. */
 export const TYPOGRAPHY_ROLE = 'typography';
-export const isTypography = (e: Pick<BibleEntry, 'role'>): boolean => (e.role ?? '').trim().toLowerCase() === TYPOGRAPHY_ROLE;
+export const TYPOGRAPHY_ID = 'type-style';
+/** Both the id and the role: a film's own style entry that happens to say "typography" is a look like any other. */
+export const isTypography = (e: Pick<BibleEntry, 'id' | 'role'>): boolean => e.id === TYPOGRAPHY_ID && (e.role ?? '').trim().toLowerCase() === TYPOGRAPHY_ROLE;
 
 /** The treatment a shot gets: its own, else its tier's default, else `undefined` (legacy: a clip per shot). A local treatment is `still`: nothing paid. */
 export function treatmentOf(shot: TreatmentInput): ShotTreatment | undefined {

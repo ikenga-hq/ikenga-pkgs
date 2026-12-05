@@ -59,7 +59,7 @@ Set the kind in the proposal (`"kind": "lyric-card"` on a section or a shot). A 
 
 ### Typography (bible entry)
 
-The lyric cards' type style is a bible **style** entry with role `typography` and id `type-style`. It is not a locked design: it is added at `pending-review` with a starting style, the person edits its notes and approves it on the board, and a later change makes the cards stale (an approved clip is left alone and reported). It makes no image and is never part of a key frame's prompt.
+The lyric cards' type style is a bible **style** entry with role `typography` and id `type-style`. It is not a locked design: it is added at `pending-review` with a starting style, the person edits its notes and approves it on the board, **Final lyric renders wait for that approval** (drafts do not), the vendored fonts cover Latin, Latin Extended and Vietnamese (a line in another script is warned about), and a later change makes the cards stale (an approved clip is left alone and reported). It makes no image and is never part of a key frame's prompt.
 
 ```
 font: Inter            # Inter | Newsreader | JetBrains Mono (the vendored fonts)

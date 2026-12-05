@@ -1020,7 +1020,9 @@ body.is-resizing, body.is-resizing * { cursor: col-resize !important; user-selec
     /* idle motion units: kept although their shot no longer asks for them (motion/stage.ts#isIdleMotionUnit, WP-32) */
     const TIER_T = { A: 'still-move', B: 'still-move', C: 'still' };
     const shotRaw = {}; p.shots.forEach(s => { shotRaw[s.id] = s; });
-    const treatOf = s => s.treatment !== undefined ? s.treatment : (s.tier && TIER_T[s.tier]) ? TIER_T[s.tier] : (s.source && s.source.kind === 'sheet') ? 'still' : undefined;
+    /* a music-video shot made on this machine: lyric-card or visualizer by its kind, unless a person set a treatment (motion/treatment.ts#localTreatmentOf) */
+    const isLocalShot = s => s.treatment === undefined && (s.intent === 'lyric-card' || s.intent === 'visualizer') && /^s\d+_b\d+[A-Z]?$/.test(s.id);
+    const treatOf = s => s.treatment !== undefined ? s.treatment : isLocalShot(s) ? 'still' : (s.tier && TIER_T[s.tier]) ? TIER_T[s.tier] : (s.source && s.source.kind === 'sheet') ? 'still' : undefined;
     const spokenIn = s => (s.lines || []).some(l => l.kind === 'spoken' && lineById[l.id] && lineById[l.id].kind === 'spoken');
     const idleOf = a => {
       if (a.stage !== 'motion') return '';
@@ -1030,7 +1032,7 @@ body.is-resizing, body.is-resizing * { cursor: col-resize !important; user-selec
       const s = shotRaw[a.owner];
       if (!s) return 'its shot is gone';
       const t = treatOf(s);
-      if (k === 'clip') return (t === undefined || t === 'video') ? '' : 'the shot is ' + t + ', not a video shot';
+      if (k === 'clip') return (t === undefined || t === 'video' || (isLocalShot(s) && tags.indexOf('local-treatment') !== -1)) ? '' : 'the shot is ' + t + ', not a video shot';
       return ((s.treatment === 'lipsync' || s.treatment === 'video') && spokenIn(s)) ? '' : 'the shot no longer asks for a lip-sync';
     };
     /* AI quality flags on the unit's current stage (lib/state.md §Quality flags); the board only shows them and offers the person's decisions */

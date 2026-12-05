@@ -245,7 +245,7 @@ export async function run(argv: string[], now: () => Date = () => new Date()): P
       const only = str(opt.get('shot'))?.split(',').map((x) => x.trim()).filter(Boolean);
       if (opt.get('dry-run') === true) {
         const plan = planLocal(proj, { ...(grid ? { grid } : {}), ...(only ? { only } : {}) });
-        return { code: 0, out: [...describeLocal(plan, proj), 'Nothing was made (--dry-run). Everything here costs nothing: it runs on this machine.'].join(NL) };
+        return { code: 0, out: [...describeLocal(plan, proj), ...plan.issues.map((i) => `Note: ${i}.`), 'Nothing was made (--dry-run). Everything here costs nothing: it runs on this machine.'].join(NL) };
       }
       const bin = str(opt.get('hf')) ?? process.env.AKUKO_HYPERFRAMES_BIN;
       const browser = str(opt.get('browser'));
@@ -255,8 +255,9 @@ export async function run(argv: string[], now: () => Date = () => new Date()): P
       });
       const out = [
         r.rendered.length ? `Made ${r.rendered.length}: ${r.rendered.join(', ')}. Each is waiting for the person's review (pending-review); nothing was spent.` : 'Nothing new was made.',
-        ...(r.current.length ? [`Already current: ${r.current.join(', ')}.`] : []),
+        ...(r.current.length ? [`Already current (nothing it is made from has changed): ${r.current.join(', ')}.`] : []),
         ...r.skipped.map((x) => `Skipped ${x.unit}: ${x.why}.`),
+        ...r.sentBack.map((u) => `${u} was sent back, but nothing it is made from has changed, so it was not made again. Change the key frame, the lyric lines, the beat grid, the move or the type style first (or say what is wrong with it), then run local again.`),
         ...r.stale.map((u) => `${u} is approved but its inputs changed since (key frame, lines, grid or type style); it was left as it is. Send it back to have it made again.`),
         ...r.notes,
       ];

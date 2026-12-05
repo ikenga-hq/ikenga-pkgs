@@ -110,7 +110,7 @@ Derived uses, stated in each block:
 | ChatBubble | `compositions/chat-bubble.html` | msg1–msg4, sides, at, gap | each bubble `settle`s from its own corner |
 | AvatarBadge | `compositions/avatar-badge.html` | name, role, initials, src, at | portrait `settle` (scale and turn); ring draws then `bloom`s; name and role `snap` |
 | CaptionBar | `compositions/caption-bar.html` | phrase1–phrase3, t1–t3 (0.2, 1.4, 2.6 s) | each phrase `snap`s in; exits at half length, accelerating; the last phrase stays |
-| LyricCard | `compositions/lyric-card.html` | src, fromScale, toScale, x, y, duration, cards (JSON: text, in, out), font, weight, size, color, textCase, align, position, shadow, fade | key frame moves linearly; each card `snap`s in at its `in` and leaves on a `power3.in` exit that ends at its `out` |
+| LyricCard | `compositions/lyric-card.html` | src, fromScale, toScale, x, y, duration, cards (JSON: text, in, out, ci/co = clipped at a cut, no fade there), font, weight, size, color, textCase, align, position, shadow, fade | key frame moves linearly; each card `snap`s in at its `in` and leaves on a `power3.in` exit that ends at its `out` |
 | Visualizer | `compositions/visualizer.html` | src, duration, tweens (JSON from the beat grid), accent | three layers (pulse, sway, glow) of `sine.inOut` tweens that start and end at rest, so the last frame equals the first |
 
 ## Verification (HyperFrames 0.9.19, Windows, system Chrome)

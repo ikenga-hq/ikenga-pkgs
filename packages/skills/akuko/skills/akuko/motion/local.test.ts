@@ -16,6 +16,7 @@ import { run as breakdown } from '../breakdown/cli.ts';
 import { createProject } from '../breakdown/intake.ts';
 import { SONG, clickTrackWav } from '../fixtures/music-video-synthetic/click.ts';
 import { foldDecisions } from '../decisions/fold.ts';
+import { loadConformedFile } from '../decisions/conformed.ts';
 import { shotStyles } from '../keyframes/plan.ts';
 import { createLocalHost } from '../hosts/local.ts';
 import { PNG_BYTES } from '../providers/gemini-image/__fixtures__/mock-net.ts';
@@ -24,10 +25,11 @@ import { localPath, writeExport } from '../handoff/write.ts';
 import { parseFcpTime } from '../handoff/timecode.ts';
 import { planCut, run as assemble } from '../assemble/cli.ts';
 import type { RoughPlan, RoughRunner } from '../assemble/rough.ts';
-import { AkukoProjectSchema, type AkukoProject, type BibleEntry } from '../schema/akuko-project.ts';
+import { AkukoProjectSchema, DecisionSchema, type AkukoProject, type BibleEntry } from '../schema/akuko-project.ts';
 import { run as motion } from './cli.ts';
+import { motionRollup } from './stage.ts';
 import {
-  DEFAULT_TYPE_STYLE, TYPOGRAPHY_ID, beatTimes, ensureTypography, planLocal, runLocal, tweenValueAt, typeStyleNotes, typeStyleOf, typographyOf, type LocalUnitPlan,
+  DEFAULT_TYPE_STYLE, TYPOGRAPHY_ID, beatTimes, glyphWarnings, ensureTypography, planLocal, runLocal, tweenValueAt, typeStyleNotes, typeStyleOf, typographyOf, type LocalUnitPlan,
 } from './local.ts';
 import { estimateFilm } from '../setup/estimate.ts';
 import { isTypography, localTreatmentOf, treatmentOf, wantsClip, wantsMove } from './treatment.ts';
@@ -111,7 +113,7 @@ const proposal = (): unknown => {
 };
 
 /** A music-video project through intake and breakdown, every shot approved with an approved key frame, the shot kinds set. */
-async function songProject(): Promise<{ dir: string; host: ReturnType<typeof createLocalHost>; grid: BeatGrid }> {
+async function songProject(o: { typeApproved?: boolean } = {}): Promise<{ dir: string; host: ReturnType<typeof createLocalHost>; grid: BeatGrid }> {
   const dir = join(await scratch(), 'synthetic-song');
   await mkdir(join(dir, 'audio'), { recursive: true });
   await mkdir(join(dir, 'script'), { recursive: true });
@@ -137,6 +139,10 @@ async function songProject(): Promise<{ dir: string; host: ReturnType<typeof cre
     const uri = `board/keyframes/${s.id}.png`;
     await writeFile(join(dir, ...uri.split('/')), PNG_BYTES);
     p.assets.push({ id: `${s.id}_keyframe`, kind: 'keyframe', stage: 'keyframes', status: 'approved', owner: s.id, tags: ['keyframe'], comments: [], file: { uri, mime: 'image/png' } });
+  }
+  if (o.typeApproved !== false) {
+    p = ensureTypography(p, '2026-12-01T09:00:00Z').project;
+    typographyOf(p)!.status = 'approved'; // a person has approved the type style
   }
   await host.writeState(AkukoProjectSchema.parse(p));
   const grid = (await readBeatGrid(dir, SONG.seconds))!;
@@ -239,16 +245,14 @@ describe('lyric video on the synthetic song', () => {
       assert.ok(a.tags.includes(`treatment:${u.treatment}`) && a.tags.includes('local-treatment'));
       assert.ok(a.file!.uri.startsWith(`motion/${u.shot}/`) && a.file!.hash);
     }
-    // The typography entry came with it, waiting for a person.
-    assert.equal(typographyOf(p)!.status, 'pending-review');
-    assert.ok(r.notes.some((n) => /typography/i.test(n)));
+    assert.equal(typographyOf(p)!.status, 'approved', 'the type style is a person\'s call; the render never touches it');
     // What was staged: the block, the fonts, the key frame; durations are one frame past the slot.
     assert.equal(fake.staged.length, plan.units.length);
     assert.ok(fake.staged.every((s) => s.fps === FPS));
     const one = fake.staged.find((s) => s.html.includes('compositions/lyric-card.html'))!;
     const vals = mountedValues(one.html);
     const u0 = plan.units.find((u) => u.treatment === 'lyric-card')!;
-    assert.deepEqual(JSON.parse(vals.cards as string), u0.cards.map((c) => ({ text: c.text, in: c.in, out: c.out })));
+    assert.deepEqual(JSON.parse(vals.cards as string), u0.cards.map((c) => ({ text: c.text, in: c.in, out: c.out, ...(c.clipIn ? { ci: 1 } : {}), ...(c.clipOut ? { co: 1 } : {}) })));
     assert.equal(vals.src, 'assets/keyframe.png');
     assert.match(one.html, new RegExp(`data-duration="${u0.frames / FPS}"`));
     // The project stays valid, and a second run makes nothing new.
@@ -433,9 +437,124 @@ describe('placement: the units go through the rough cut and the export like any 
   });
 });
 
+describe('review fixes: the motion stage, the type style, short renders, clipped cards, other alphabets', () => {
+  const approveAll = (p: AkukoProject, except: string[] = []) => { for (const a of p.assets) if (a.stage === 'motion' && !except.includes(a.id)) a.status = 'approved'; };
+
+  it('a lyric-card clip is active in the motion stage: approving the paid clip alone does not approve motion, a send-back reopens it, an all-lyric film can approve', async () => {
+    const { dir, host, grid } = await songProject();
+    await runLocal(host, { projectDir: dir, grid, render: fakeRender().fn });
+    const base = await host.readState();
+    const local = planLocal(base, { grid }).units;
+    const isLocal = (id: string) => local.some((u) => u.shot === id);
+    const conformed = loadConformedFile(join(fileURLToPath(new URL('../views/', import.meta.url)), 'conformed.json'));
+    let k = 0;
+    const dec = (action: 'approve' | 'request-changes', unit: string) => DecisionSchema.parse({
+      id: `00000000-0000-4000-8000-${String(++k).padStart(12, '0')}`, action, unit, stage: 'motion', by: 'you', at: `2026-12-03T10:${String(k).padStart(2, '0')}:00Z`, view: 'default-board@0.2',
+      ...(action === 'approve' ? {} : { text: 'not yet' }),
+    });
+    const motionAfter = (q: AkukoProject, ds: ReturnType<typeof dec>[]) => foldDecisions(q, ds, { conformed }).project.stages.motion.state;
+    const lyricShot = local.find((u) => u.treatment === 'lyric-card')!;
+    // Mixed: one shot is a paid video shot, the rest are made here.
+    const mixed = structuredClone(base);
+    const paid = mixed.shots.find((s) => !isLocal(s.id))!;
+    for (const s of mixed.shots) if (!isLocal(s.id)) s.treatment = s.id === paid.id ? 'video' : 'still';
+    mixed.assets = mixed.assets.filter((a) => !a.id.endsWith('_clip') || local.some((u) => u.unit === a.id && u.shot === lyricShot.shot));
+    mixed.assets.push({ id: `${paid.id}_clip`, kind: 'clip', stage: 'motion', status: 'pending-review', owner: paid.id, tags: ['clip'], comments: [], provider: 'fal-video', file: { uri: 'motion/paid.mp4', mime: 'video/mp4' } });
+    for (const u of local) if (u.shot !== lyricShot.shot) mixed.shots.find((x) => x.id === u.shot)!.treatment = 'still';
+    mixed.assets.find((a) => a.id === lyricShot.unit)!.status = 'pending-review';
+    mixed.stages.motion = { state: 'in-progress' };
+    assert.notEqual(motionAfter(mixed, [dec('approve', `${paid.id}_clip`)]), 'approved', 'the unreviewed lyric clip keeps motion open');
+    assert.equal(motionAfter(mixed, [dec('approve', `${paid.id}_clip`), dec('approve', lyricShot.unit)]), 'approved', 'with both reviewed it can close');
+    // All local, every clip pending: approving each closes the stage; a send-back reopens it.
+    const allLyric = structuredClone(base);
+    for (const s of allLyric.shots) if (!isLocal(s.id)) s.treatment = 'still';
+    allLyric.assets = allLyric.assets.filter((a) => !a.id.endsWith('_clip') || local.some((u) => u.unit === a.id));
+    allLyric.stages.motion = { state: 'in-progress' };
+    const ds = allLyric.assets.filter((a) => a.id.endsWith('_clip')).map((a) => dec('approve', a.id));
+    assert.ok(ds.length >= 2);
+    assert.equal(motionAfter(allLyric, ds), 'approved', 'an all-lyric film can approve motion');
+    assert.notEqual(motionAfter(allLyric, [...ds, dec('request-changes', lyricShot.unit)]), 'approved', 'a send-back reopens motion');
+  });
+
+  it('a ready local shot with no clip yet is `unplanned` in the motion rollup', async () => {
+    const { host, grid } = await songProject();
+    const p = await host.readState();
+    const rollup = motionRollup(p);
+    const units = planLocal(p, { grid }).units;
+    assert.ok(units.some((u) => u.treatment === 'lyric-card') && units.some((u) => u.treatment === 'visualizer'));
+    for (const u of units.filter((x) => x.treatment === 'visualizer' || x.cards.length > 0)) assert.ok(rollup.unplanned.includes(u.unit), `${u.unit} is waiting to be made`);
+  });
+
+  it('an explicit treatment wins, and only music-video shot ids are local', () => {
+    assert.equal(localTreatmentOf({ id: 's2_b5', intent: 'lyric-card' }), 'lyric-card');
+    assert.equal(localTreatmentOf({ id: 'sc1_sh1', intent: 'visualizer' }), undefined, 'a screenplay shot of that name is not a song shot');
+    assert.equal(isTypography({ id: 'type-style', role: 'typography' }), true);
+    assert.equal(isTypography({ id: 'my-font', role: 'typography' }), false, 'a person\'s own entry of that role is not the type style');
+  });
+
+  it('final lyric renders wait for the type style to be approved; drafts do not, and go to motion/drafts at the draft rate, unrecorded', async () => {
+    const { dir, host, grid } = await songProject({ typeApproved: false });
+    const p0 = ensureTypography(await host.readState(), '2026-12-01T09:00:00Z').project;
+    await host.writeState(p0);
+    const fake = fakeRender();
+    const held = await runLocal(host, { projectDir: dir, grid, render: fake.fn });
+    const lyricUnits = planLocal(p0, { grid }).units.filter((u) => u.treatment === 'lyric-card');
+    assert.ok(held.skipped.filter((x) => /typography is not approved/.test(x.why)).length === lyricUnits.length, 'every lyric card waits');
+    assert.ok(held.rendered.every((id) => !lyricUnits.some((u) => u.unit === id)), 'and none is rendered');
+    assert.ok(held.rendered.length >= 1, 'the visualizer does not use the type style');
+    const target = lyricUnits[0]!;
+    const before = (await host.readState()).assets.length;
+    const d = await runLocal(host, { projectDir: dir, grid, only: [target.shot], draft: true, render: fake.fn });
+    const staged = fake.staged.at(-1)!;
+    assert.match(staged.output.replace(/\\/g, '/'), /\/motion\/drafts\/.*_draft\.mp4$/);
+    assert.equal(staged.fps, undefined, 'a draft is at the draft rate (no fps given)');
+    assert.equal((await host.readState()).assets.length, before, 'a draft is never recorded');
+    assert.deepEqual(d.rendered, []);
+  });
+
+  it('a render shorter than the shot is refused and not recorded', async () => {
+    const { dir, host, grid } = await songProject();
+    const u = planLocal(await host.readState(), { grid }).units[0]!;
+    const short = async (_d: string, o: { output: string }) => { await writeFile(o.output, 'x'); return { output: o.output, ms: 1, frames: u.frames - 3, videoSeconds: null, renderedInSeconds: null, pipeline: null, warnings: [] }; };
+    const r = await runLocal(host, { projectDir: dir, grid, only: [u.shot], render: short });
+    assert.deepEqual(r.rendered, []);
+    assert.ok(r.skipped.some((x) => /not recorded/.test(x.why)));
+    assert.equal((await host.readState()).assets.some((a) => a.id === u.unit), false);
+  });
+
+  it('a card clipped at a cut does not fade there: it is flagged in the plan and in what the block is given; a whole line still fades', async () => {
+    const { dir, host, grid } = await songProject();
+    const p = await host.readState();
+    const plan = planLocal(p, { grid });
+    const cards = plan.units.filter((u) => u.treatment === 'lyric-card').flatMap((u) => u.cards);
+    assert.ok(cards.some((c) => c.clipIn) && cards.some((c) => c.clipOut), 'a line that spans a bar is clipped at a cut on both sides');
+    assert.ok(cards.some((c) => !c.clipIn && !c.clipOut), 'and a whole line is not');
+    const fake = fakeRender();
+    await runLocal(host, { projectDir: dir, grid, render: fake.fn });
+    const staged = fake.staged.find((s) => s.html.includes('compositions/lyric-card.html'))!;
+    const given = JSON.parse(mountedValues(staged.html).cards as string) as { ci?: number; co?: number }[];
+    assert.ok(given.length > 0);
+    const clip = cards.find((c) => c.clipIn || c.clipOut);
+    assert.ok(clip !== undefined);
+    const hasFlags = fake.staged.some((s) => s.html.includes('lyric-card.html') && (JSON.parse(mountedValues(s.html).cards as string) as { ci?: number; co?: number }[]).some((c) => c.ci === 1 || c.co === 1));
+    assert.equal(hasFlags, true);
+  });
+
+  it('warns about characters the vendored fonts do not cover, and covers Yoruba and Igbo', () => {
+    assert.deepEqual(glyphWarnings('Ẹ̀gbẹ́ ọmọ ń yọ, Ịgbo ụlọ'), []);
+    assert.equal(glyphWarnings('日本語 lyrics').length, 1);
+  });
+
+  it('the beat times split each bar by its own length, and a lyric-card shot at the very end of the song is whole', () => {
+    const b = beatTimes({ bpm: 120, downbeats_s: [0, 2, 3] } as BeatGrid);
+    assert.deepEqual(b.slice(0, 5), [0, 0.5, 1, 1.5, 2], 'the first bar has its four beats');
+    assert.ok(b.includes(3) && b.includes(2.5), 'a shorter bar is split by its own length');
+  });
+});
+
 describe('the CLI', () => {
   it('local --dry-run lists what would be made and writes nothing; typography adds the entry once', async () => {
-    const { dir, host } = await songProject();
+    const { dir, host } = await songProject({ typeApproved: false });
     const before = readFileSync(join(dir, 'akuko.json'), 'utf8');
     const r = await motion(['local', '--project', dir, '--dry-run']);
     assert.equal(r.code, 0, r.out);

@@ -32,12 +32,14 @@ import type { HostAdapter } from '../hosts/types.ts';
 import { previewMove } from '../assemble/preview.ts';
 import { parseFps, type Fps } from '../handoff/timecode.ts';
 import { localPath } from '../handoff/write.ts';
+import { probeMp4Bytes } from '../handoff/probe.ts';
 import { hostHtml, type BlockId } from '../engines/hyperframes/blocks.ts';
 import { HYPERFRAMES_VERSION, render, type EngineOptions, type RenderOptions, type RenderResult } from '../engines/hyperframes/cli.ts';
-import { CLIP_TAG } from './stage.ts';
-import { TYPOGRAPHY_ROLE, isTypography, localTreatmentOf, type LocalTreatment } from './treatment.ts';
+import { CLIP_TAG, LOCAL_TAG } from './stage.ts';
+import { TYPOGRAPHY_ID, TYPOGRAPHY_ROLE, isTypography, localTreatmentOf, type LocalTreatment } from './treatment.ts';
 
-export const TYPOGRAPHY_ID = 'type-style';
+export { TYPOGRAPHY_ID };
+
 const STAGE = 'motion' as const;
 
 // ── typography ───────────────────────────────────────────────────────────
@@ -132,6 +134,15 @@ export function ensureTypography(project: AkukoProject, now: string): { project:
 
 // ── planning ─────────────────────────────────────────────────────────────
 
+/** Code points the vendored fonts (latin and latin-ext subsets) cover: Latin letters with their marks, the Yoruba and Igbo dot-below letters, general punctuation. */
+const COVERED = [[0x20, 0x24f], [0x2b0, 0x2ff], [0x300, 0x36f], [0x1e00, 0x1eff], [0x2000, 0x206f], [0x20a0, 0x20bf], [0x2113, 0x2113], [0x2212, 0x2212], [0xfeff, 0xfeff]] as const;
+
+/** One warning per line whose text has characters the vendored fonts do not have (Greek, Cyrillic, Arabic, CJK...): they would fall back to another font. */
+export function glyphWarnings(text: string): string[] {
+  const odd = [...new Set([...text].filter((c) => { const cp = c.codePointAt(0)!; return !COVERED.some(([a, b]) => cp >= a && cp <= b); }))];
+  return odd.length ? [`"${text.length > 32 ? `${text.slice(0, 32)}...` : text}" has characters the vendored fonts do not cover (${odd.slice(0, 6).join(' ')}); they would be drawn in a fallback font. Only Latin text, including the Yoruba and Igbo dot-below letters, is set in the type style.`] : [];
+}
+
 export interface CardPlan {
   /** The lyric line (`lyric-<n>`) and its words. */
   line: string;
@@ -142,6 +153,9 @@ export interface CardPlan {
   /** The same in seconds (`frames / fps`). */
   in: number;
   out: number;
+  /** The line starts before this shot / runs past its end: the card is on screen at the cut, so it does not fade in / out there. */
+  clipIn: boolean;
+  clipOut: boolean;
 }
 
 export interface Tween {
@@ -183,11 +197,13 @@ const sha = (s: string): string => createHash('sha256').update(s).digest('hex');
 /** The beat instants of a grid: its own `beats_s`, else each bar split at the tempo. */
 export function beatTimes(g: BeatGrid): number[] {
   if (g.beats_s && g.beats_s.length > 0) return [...g.beats_s];
-  const step = 60 / g.bpm;
+  // Each bar is split by its own length (a tempo change moves the next downbeat), into as many beats as the tempo says it holds.
+  const beat = 60 / g.bpm;
   const out: number[] = [];
   g.downbeats_s.forEach((d, i) => {
-    const end = g.downbeats_s[i + 1] ?? d + (d - (g.downbeats_s[i - 1] ?? d - step * 4));
-    for (let t = d; t < end - step * 0.5; t += step) out.push(t);
+    const end = g.downbeats_s[i + 1] ?? d + (d - (g.downbeats_s[i - 1] ?? d - beat * 4));
+    const n = Math.max(1, Math.round((end - d) / beat));
+    for (let k = 0; k < n; k++) out.push(d + ((end - d) * k) / n);
   });
   return out;
 }
@@ -247,7 +263,9 @@ export interface LocalPlan { units: LocalUnitPlan[]; style: TypeStyle; issues: s
  */
 export function planLocal(p: AkukoProject, o: { grid?: BeatGrid; only?: string[] } = {}): LocalPlan {
   const fps: Fps = parseFps(p.project.fps ?? undefined);
-  const f = fps.nominal;
+  const f = fps.nominal; // the rate HyperFrames renders at: time inside a clip is frame / f
+  const rate = fps.den / fps.num; // the film's real rate (23.976, 29.97): frames are counted as the export counts them (handoff/master.ts)
+  const fr = (s: number): number => Math.floor(s * rate + 0.5 + 1e-9);
   const { style, issues } = typeStyleOf(typographyOf(p));
   const lines: AudioLine[] = (p.audio.lines ?? []).filter((l) => isLyricLine(l) && (l.text ?? '').trim() !== '');
   const beats = o.grid ? beatTimes(o.grid) : [];
@@ -259,8 +277,8 @@ export function planLocal(p: AkukoProject, o: { grid?: BeatGrid; only?: string[]
     if (o.only && !o.only.includes(shot.id)) continue;
     const base = { unit: `${shot.id}_clip`, shot: shot.id, treatment, fps: f, cards: [] as CardPlan[], tweens: [] as Tween[] };
     if (shot.film === undefined) { units.push({ ...base, film: { in_s: 0, out_s: 0 }, slotFrames: 0, loopFrames: 0, frames: 0, waiting: 'the shot has no film time on the master' }); continue; }
-    const inF = Math.round(shot.film.in_s * f);
-    const slotFrames = Math.round(shot.film.out_s * f) - inF;
+    const inF = fr(shot.film.in_s);
+    const slotFrames = fr(shot.film.out_s) - inF;
     const unit: LocalUnitPlan = { ...base, film: { in_s: shot.film.in_s, out_s: shot.film.out_s }, slotFrames, loopFrames: slotFrames, frames: slotFrames + 1 };
     if (slotFrames < 1) { units.push({ ...unit, waiting: 'the shot is shorter than one frame' }); continue; }
     const kf = keyframeOf(p, shot);
@@ -271,16 +289,19 @@ export function planLocal(p: AkukoProject, o: { grid?: BeatGrid; only?: string[]
     if (treatment === 'lyric-card') {
       for (const l of lines) {
         if (!(l.film_out_s > shot.film.in_s && l.film_in_s < shot.film.out_s)) continue;
-        const a = Math.max(0, Math.round(l.film_in_s * f) - inF);
-        const b = Math.min(slotFrames, Math.round(l.film_out_s * f) - inF);
+        const ra = fr(l.film_in_s) - inF;
+        const rb = fr(l.film_out_s) - inF;
+        const a = Math.max(0, ra);
+        const b = Math.min(slotFrames, rb);
         if (b - a < 1) continue;
-        unit.cards.push({ line: l.id, text: l.text!.trim(), in_f: a, out_f: b, in: a / f, out: b / f });
+        unit.cards.push({ line: l.id, text: l.text!.trim(), in_f: a, out_f: b, in: a / f, out: b / f, clipIn: ra < 0, clipOut: rb > slotFrames });
+        for (const w of glyphWarnings(l.text!)) if (!issues.includes(w)) issues.push(w);
       }
       if (unit.cards.length === 0) { units.push({ ...unit, waiting: 'no lyric line falls inside the shot' }); continue; }
     } else {
       if (!o.grid) { units.push({ ...unit, waiting: 'there is no beat grid (audio/beat-grid.json)' }); continue; }
       const marks = beats
-        .map((b) => ({ f: Math.round(b * f) - inF, down: downs.some((d) => Math.abs(d - b) < 0.002) }))
+        .map((b) => ({ f: fr(b) - inF, down: downs.some((d) => fr(d) === fr(b)) }))
         .filter((m) => m.f >= 0 && m.f < slotFrames);
       unit.tweens = visualizerTweens(slotFrames, f, marks);
     }
@@ -304,7 +325,7 @@ export function blockValues(u: LocalUnitPlan, style: TypeStyle, src: string): Re
   return {
     src, duration,
     ...(u.move ? { fromScale: u.move.from_scale, toScale: u.move.to_scale, x: u.move.x, y: u.move.y } : {}),
-    cards: JSON.stringify(u.cards.map((c) => ({ text: c.text, in: c.in, out: c.out }))),
+    cards: JSON.stringify(u.cards.map((c) => ({ text: c.text, in: c.in, out: c.out, ...(c.clipIn ? { ci: 1 } : {}), ...(c.clipOut ? { co: 1 } : {}) }))),
     font: style.font, weight: style.weight, size: style.size, color: style.color, textCase: style.textCase,
     align: style.align, position: style.position, shadow: style.shadow, fade: style.fade,
   };
@@ -329,7 +350,7 @@ export interface RunLocalOptions {
   projectDir: string;
   grid?: BeatGrid;
   only?: string[];
-  /** Render at half the frame rate for a quick look. The unit is not recorded (a draft is not the clip). */
+  /** Render at half the frame rate for a quick look, into `motion/drafts/`. Nothing is recorded (a draft is not the clip), and it is allowed before the type style is approved. */
   draft?: boolean;
   engine?: EngineOptions;
   /** Injected in tests. Default: HyperFrames' own render. */
@@ -348,10 +369,24 @@ export interface LocalResult {
   skipped: { unit: string; why: string }[];
   /** Units approved by a person whose inputs have changed since: not touched. */
   stale: string[];
+  /** Units a person sent back whose inputs have not changed: nothing to make differently, so not made again. */
+  sentBack: string[];
   notes: string[];
 }
 
 const isoNow = (): string => new Date().toISOString();
+
+/**
+ * A render that exited cleanly but is too short to cover its slot (a browser that died mid-render can do this): why it is
+ * refused, or undefined when it is long enough or its length cannot be read. HyperFrames' own frame count is trusted first,
+ * then the file's movie header.
+ */
+export function shortRender(r: Pick<RenderResult, 'frames'>, data: Uint8Array, u: Pick<LocalUnitPlan, 'frames' | 'fps' | 'unit'>): string | undefined {
+  if (r.frames !== null && r.frames !== undefined && r.frames < u.frames) return `the render has ${r.frames} frames, not the ${u.frames} the shot needs; it was not recorded (run it again)`;
+  const seconds = probeMp4Bytes(data).durationS;
+  if (seconds !== undefined && seconds < (u.frames - 0.5) / u.fps) return `the render is ${seconds.toFixed(2)} s, shorter than the ${(u.frames / u.fps).toFixed(2)} s the shot needs; it was not recorded (run it again)`;
+  return undefined;
+}
 
 /**
  * Make every shot that is lyric-card or visualizer and ready, and record each as `<shot>_clip` at `pending-review`.
@@ -369,10 +404,14 @@ export async function runLocal(host: Pick<HostAdapter, 'readState' | 'writeState
     notes.push('Added the typography entry "type-style" at pending-review: the cards use its default style until a person changes and approves it.');
   }
   const plan = planLocal(project, { ...(o.grid ? { grid: o.grid } : {}), ...(o.only ? { only: o.only } : {}) });
-  const result: LocalResult = { project, rendered: [], current: [], skipped: [], stale: [], notes };
+  const result: LocalResult = { project, rendered: [], current: [], skipped: [], stale: [], sentBack: [], notes };
   for (const i of plan.issues) notes.push(`Typography: ${i}.`);
   const typo = typographyOf(project);
-  if (plan.units.some((u) => u.treatment === 'lyric-card') && typo && typo.status !== 'approved') notes.push('The typography is not approved yet; the cards are set in it as it stands, and the clips stay at review.');
+  // The type style gates the real lyric clips: a person approves it first (or looks at a --draft).
+  const typeHeld = !o.draft && typo !== undefined && typo.status !== 'approved';
+  if (plan.units.some((u) => u.treatment === 'lyric-card') && typo && typo.status !== 'approved') {
+    notes.push(o.draft ? 'The typography is not approved yet; this draft is set in it as it stands.' : 'The typography (type-style) is not approved yet, so no lyric-card clip is made. Ask the person to approve it (or change its notes first); --draft shows the cards before then. Visualizers are not held.');
+  }
   const doRender = o.render ?? render;
   const work = await mkdtemp(join(tmpdir(), 'akuko-local-'));
   try {
@@ -380,22 +419,29 @@ export async function runLocal(host: Pick<HostAdapter, 'readState' | 'writeState
       if (u.waiting || !u.keyframe || !u.key) { result.skipped.push({ unit: u.unit, why: u.waiting ?? 'not ready' }); continue; }
       const existing = project.assets.find((a) => a.id === u.unit);
       const tag = `render:${u.key}`;
-      if (existing?.tags.includes(tag) && existing.file) { result.current.push(u.unit); continue; }
-      if (existing && !existing.tags.includes('local-treatment')) {
-        result.skipped.push({ unit: u.unit, why: 'the shot already has a clip that was not made here; it is never overwritten (treat the shot `still` or remove that clip first)' });
-        continue;
+      if (!o.draft) {
+        if (u.treatment === 'lyric-card' && typeHeld) { result.skipped.push({ unit: u.unit, why: 'the typography is not approved yet' }); continue; }
+        if (existing?.tags.includes(tag) && existing.file) { (existing.status === 'needs-rework' ? result.sentBack : result.current).push(u.unit); continue; }
+        if (existing && !existing.tags.includes(LOCAL_TAG)) {
+          result.skipped.push({ unit: u.unit, why: 'the shot already has a clip that was not made here; it is never overwritten (treat the shot `still` or remove that clip first)' });
+          continue;
+        }
+        if (existing?.status === 'approved') { result.stale.push(u.unit); continue; }
       }
-      if (existing?.status === 'approved') { result.stale.push(u.unit); continue; }
       const dir = join(work, u.shot);
-      const out = join(work, `${u.shot}.mp4`);
+      const out = o.draft ? join(o.projectDir, 'motion', 'drafts', `${u.shot}_draft.mp4`) : join(work, `${u.shot}.mp4`);
+      if (o.draft) await mkdir(dirname(out), { recursive: true });
       await stageLocal(dir, u, plan.style, localPath(o.projectDir, u.keyframe.uri)!, o.blocksDir);
-      await doRender(dir, { output: out, profile: o.draft ? 'draft' : 'final', fps: u.fps }, o.engine);
-      if (o.draft) { result.notes.push(`${u.unit}: draft rendered to ${out}; nothing recorded.`); continue; }
+      // A draft leaves the frame rate to HyperFrames' draft profile (half rate); the real clip is at the film's.
+      const r = await doRender(dir, { output: out, profile: o.draft ? 'draft' : 'final', ...(o.draft ? {} : { fps: u.fps }) }, o.engine);
+      if (o.draft) { result.notes.push(`${u.unit}: draft rendered to ${join('motion', 'drafts', `${u.shot}_draft.mp4`)}; nothing recorded.`); continue; }
       const data = new Uint8Array(await readFile(out));
+      const short = shortRender(r, data, u);
+      if (short) { result.skipped.push({ unit: u.unit, why: short }); continue; }
       const stored = await host.storeAsset({
         kind: 'clip', filename: `${u.shot}_clip.mp4`, mime: 'video/mp4', data, owner: u.shot,
         provider: 'hyperframes', model: `hyperframes@${HYPERFRAMES_VERSION}`,
-        tags: [CLIP_TAG, 'local-treatment', `treatment:${u.treatment}`, tag],
+        tags: [CLIP_TAG, LOCAL_TAG, `treatment:${u.treatment}`, tag],
       });
       const unit: Asset = { ...stored, id: u.unit, stage: STAGE, film: { in_s: u.film.in_s, out_s: u.film.out_s }, status: 'pending-review', updated_at: now(), comments: existing?.comments ?? [] };
       project = { ...project, assets: existing ? project.assets.map((a) => (a.id === u.unit ? unit : a)) : [...project.assets, unit] };

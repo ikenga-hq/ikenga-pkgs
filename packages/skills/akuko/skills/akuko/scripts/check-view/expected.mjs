@@ -49,7 +49,8 @@ export function expectedMoney(p) {
 
 const TIER_TREATMENT = { A: 'still-move', B: 'still-move', C: 'still' };
 /** motion/treatment.ts#treatmentOf, in plain JS. */
-const treatmentOf = (s) => s.treatment ?? TIER_TREATMENT[s.tier] ?? (s.source?.kind === 'sheet' ? 'still' : undefined);
+const isLocalShot = (s) => s.treatment === undefined && (s.intent === 'lyric-card' || s.intent === 'visualizer') && /^s\d+_b\d+[A-Z]?$/.test(s.id);
+const treatmentOf = (s) => s.treatment ?? (isLocalShot(s) ? 'still' : undefined) ?? TIER_TREATMENT[s.tier] ?? (s.source?.kind === 'sheet' ? 'still' : undefined);
 const spoken = (p, s) => (s.lines ?? []).some((l) => l.kind === 'spoken' && (p.audio?.lines ?? []).some((x) => x.id === l.id && x.kind === 'spoken'));
 
 /**
@@ -63,7 +64,7 @@ export function isIdleMotionUnit(p, a) {
   if (kind === undefined) return false;
   const s = p.shots.find((x) => x.id === a.owner);
   if (!s) return true;
-  if (kind === 'clip') { const t = treatmentOf(s); return !(t === undefined || t === 'video'); }
+  if (kind === 'clip') { const t = treatmentOf(s); return !(t === undefined || t === 'video' || (isLocalShot(s) && tags.includes('local-treatment'))); }
   return !((s.treatment === 'lipsync' || s.treatment === 'video') && spoken(p, s));
 }
 

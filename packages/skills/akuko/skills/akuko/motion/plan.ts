@@ -34,8 +34,8 @@ import { jobRan } from '../keyframes/plan.ts';
 import { removedAt } from '../decisions/fold.ts';
 import { MANUAL_PROVIDER_ID } from '../spend/gate.ts';
 import { motionPrompt } from './prompts.ts';
-import { localTreatmentOf, treatmentOf, wantsClip } from './treatment.ts';
-import { CLIP_TAG, MOTION_STAGE, partOpenness, partRefusal, partShotIds, partsOf, refreshMotionStage } from './stage.ts';
+import { treatmentOf, wantsClip } from './treatment.ts';
+import { CLIP_TAG, MOTION_STAGE, isLocalUnit, partOpenness, partRefusal, partShotIds, partsOf, refreshMotionStage } from './stage.ts';
 
 export { CLIP_TAG, MOTION_STAGE, refreshMotionStage } from './stage.ts';
 /** Paid attempts allowed per shot unless the person asks for more. */
@@ -145,7 +145,7 @@ const shotOf = (p: AkukoProject, a: Asset): Shot => {
  */
 export const activeClips = (p: AkukoProject): Asset[] => liveClips(p).filter((a) => wantsClip(shotOf(p, a)));
 /** A kept clip whose shot is not a video shot: idle. */
-export const isIdleClip = (p: AkukoProject, a: Asset): boolean => !wantsClip(shotOf(p, a));
+export const isIdleClip = (p: AkukoProject, a: Asset): boolean => !wantsClip(shotOf(p, a)) && !isLocalUnit(a, shotOf(p, a));
 
 // A host-A reservation not yet sent (`reserved`) is not in flight: the send phase must pick the same unit.
 const inFlight = (p: AkukoProject, a: Asset): boolean => p.ledger.some((e) => e.unit === a.id && e.status === 'submitted' && e.reserved !== true);
@@ -220,7 +220,7 @@ export function motionStatus(p: AkukoProject, scope: Scope = {}): StatusRow[] {
     const r = unitReadiness(p, a);
     const t = paidAttempts(p, a.id);
     const sh = shotOf(p, a);
-    const idle = wantsClip(sh) ? undefined : localTreatmentOf(sh) ? `made on this machine (${localTreatmentOf(sh)}), no provider spend; never a paid clip` : `kept, not a video shot (treatment ${treatmentOf(sh) ?? 'none'}); never made while the shot is not video`;
+    const idle = wantsClip(sh) || isLocalUnit(a, sh) ? undefined : `kept, not a video shot (treatment ${treatmentOf(sh) ?? 'none'}); never made while the shot is not video`;
     return { ...(idle ? { idle } : {}), shot: a.owner ?? '', asset: a.id, status: a.status, state: r.state, waiting: r.waiting, attempts: t.count, spent: t.spent };
   });
 }
