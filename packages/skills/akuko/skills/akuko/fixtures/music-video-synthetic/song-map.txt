@@ -1,0 +1,7 @@
+# Synthetic song map: each section's start (m:ss.xx) and its label.
+# Each runs to the next start; the last runs to the end of the master.
+0:00.00 intro
+0:11.07 verse
+0:32.40 chorus
+0:53.73 bridge
+1:04.40 outro

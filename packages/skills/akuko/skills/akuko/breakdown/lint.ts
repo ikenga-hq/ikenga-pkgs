@@ -34,6 +34,7 @@ export type LintRule =
   | 'id-not-canonical'
   | 'split-note'
   | 'film-order'
+  | 'off-bar'
   | 'sheet-id-not-in-script'
   | 'tag-missing'
   | 'tag-unknown-shot';
@@ -65,6 +66,9 @@ export function principalsOf(p: AkukoProject, shot: Shot): string[] {
 /** A shot imported from a sheet (WP-25): the sheet sets its length and id, not the film profile's limits. */
 export const isImported = (s: Shot): boolean => s.source?.kind === 'sheet';
 
+/** A music-video shot id (`song.ts`): `s<section>_b<first bar>`, with a letter when one long bar was cut in pieces (`s4_b17A`); bar 0 is a pickup. The song's bars set its length, so no 5 s floor. */
+export const SONG_SHOT_ID = /^s\d+_b\d+[A-Z]?$/;
+
 const SPLIT_NOTE = /\bSPLIT\b/;
 const FILM_EPSILON = 1e-9;
 
@@ -76,6 +80,7 @@ export function lintShots(p: AkukoProject, opts: LintOptions = {}): LintIssue[] 
   const add = (severity: LintIssue['severity'], rule: LintRule, shot: string, message: string) =>
     issues.push({ severity, rule, shot, message });
 
+  const song = p.project.profile === 'music-video';
   let prev: Shot | undefined;
   for (const s of p.shots) {
     if (isImported(s)) {
@@ -84,14 +89,14 @@ export function lintShots(p: AkukoProject, opts: LintOptions = {}): LintIssue[] 
       continue;
     }
     prev = s;
-    if (!isCanonicalShotId(s.id)) {
+    if (!isCanonicalShotId(s.id) && !(song && SONG_SHOT_ID.test(s.id))) {
       add('warning', 'id-not-canonical', s.id, `${s.id}: shot ids from breakdown look like sc<N>_sh<M> (for example sc3_sh2).`);
     }
     if (s.duration_s === undefined) {
       add('error', 'duration-missing', s.id, `${s.id} has no duration. Give it one between ${min} and ${max} seconds.`);
     } else if (s.duration_s > max) {
       add('error', 'duration-too-long', s.id, `${s.id} runs ${s.duration_s} s; a shot can be at most ${max} s. Split it into two shots or shorten the action.`);
-    } else if (s.duration_s < min) {
+    } else if (s.duration_s < min && !song) {
       add('warning', 'duration-short', s.id, `${s.id} runs ${s.duration_s} s, under the usual ${min} s. Fine for an insert or a cut-away; otherwise merge it with a neighbour.`);
     }
     const names = principalsOf(p, s);

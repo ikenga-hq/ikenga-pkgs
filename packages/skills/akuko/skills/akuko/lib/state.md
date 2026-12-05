@@ -28,7 +28,7 @@ Project folder (B and C; on A the same paths are asset names):
   bible/    characters/<id>/refs/*  locations/<id>/refs/*  style/
   board/    panels/<shot>-<stage>.{svg,png} · beatboards/*.{html,svg}
   motion/   <shot>/*.mp4 · scenes/<shot>/index.html
-  audio/    vo/*.wav · words.json · music/ · sfx/
+  audio/    vo/*.wav · words.json · music/ · sfx/ · beat-grid.json (music video)
   cut/      timeline.json · exports/*.mp4
   views/    published local views (default board, freehand views)
 ```
@@ -73,11 +73,13 @@ Nothing stores that a part is open, and nothing is approved for the person: only
 - For prose the person chooses **each time**: adapt to a screenplay first (`adapt`), or break the prose down directly (`direct`). The choice is not stored; `script.screenplay` is absent on the direct route.
 - Recording is idempotent: re-running `completeIntake()` with the same files adds no second asset.
 - Never re-adapts: once `shots[]` is not empty, the action stops and does not replace the source (a rule of `actions/intake.md`, not enforced in code).
+- **Music-video profile** (`project.profile: "music-video"`, route `song`, `../breakdown/song.ts#completeSongIntake`): no screenplay. Records `audio.master` (the clock), the lyric lines as `audio.lines[]` (ids `lyric-<n>`, kind `spoken`, film times; `../audio/beat-grid.ts#isLyricLine`) and two intake assets, `script-source` (the lyrics) and `audio-beat-grid` (the grid file `audio/beat-grid.json`, read and written only through `readBeatGrid()` / `writeBeatGrid()`). It refuses once `shots[]` is not empty (enforced in code). A changed grid or lyrics file sends its asset back to `pending-review`.
 
 ### 1 breakdown
 *Action: `actions/breakdown.md`; film rules `../profiles/film/breakdown.md`; code `../breakdown/`. Free.*
 
 - Opens when intake is `approved`.
+- **Music-video profile** (`../profiles/music-video/breakdown.md`, `../breakdown/song.ts`): one scene per song section (`s<N>`), shots of 1, 2 or 4 bars starting on a bar (`s<N>_b<M>`), each with `film` on the master and `duration_s` equal to it, never longer than the profile's clip limit; `shot.lines[]` names the lyric lines that start in it, `intent` holds the shot kind (`performance`, `narrative`, `texture`, `lyric-card`). No script beats and no tags. Same idempotence: a project with shots changes nothing.
 - Produces `scenes[]` (`sc<N>`), `script.beats[]` (`sc<N>_b<K>`), `shots[]` (`sc<N>_sh<M>`, at most 10 s and 2 principals) and a bible checklist (`bible.characters|locations|styles[]`, ids `char_*` / `loc_*` / `style_*`). All are stage `breakdown`, status `pending-review`; the stage is `in-review`.
 - Writes `[[sc<N>_sh<M>]]` notes into a **tagged copy** of the approved script, `script/screenplay.tagged.fountain` (`script/source.tagged.md` on the direct route), recorded as `script.tagged` (`breakdown/apply.ts#tagScriptCopy`, `withTaggedCopy`). **The approved file is never written** and the intake asset (`script-screenplay` / `script-source`) keeps pointing at the file the person approved: an approved unit's content never changes silently, and tags are annotations, so the copy is a derived working file, not a review unit (no asset, no approval). The copy is reused while it is the approved text plus tags (`stripTags`), and rebuilt from the approved text if that changed. Lint reads the copy. On host A, store the copy with `storeAsset()` under the same name, set `script.tagged` to its uri and add nothing to `assets[]`; never re-point the approved asset's `file`.
 - Ids are allocated by code, never by the agent; numbers are never reused; a shot inserted later takes a letter (`sc3_sh2A`).

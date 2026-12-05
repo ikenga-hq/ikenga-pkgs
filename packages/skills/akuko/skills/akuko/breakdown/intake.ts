@@ -39,6 +39,8 @@ export interface NewProject {
   /** Credit line for the source work. */
   source?: string;
   runtime_s?: number;
+  /** Pipeline profile (`profiles/<name>/`); default `film`. */
+  profile?: string;
   now?: () => Date;
 }
 
@@ -57,7 +59,7 @@ export function createProject(n: NewProject): AkukoProject {
       ...(n.source !== undefined && { source: n.source }),
       ...(n.runtime_s !== undefined && { runtime_s: n.runtime_s }),
       aspect_ratio: '16:9',
-      profile: 'film',
+      profile: n.profile ?? 'film',
       created_at: now,
     },
     stages,

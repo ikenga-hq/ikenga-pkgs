@@ -22,7 +22,7 @@ requires_capabilities:
 
 **Loaded when**: every earlier stage is approved (breakdown and sketch) and the user runs `/akuko bible`.
 
-**Reads first**: `../lib/state.md` (§3 bible, §Status transitions, §Decision folding), `../lib/hosts.md`, `../lib/spend.md`, `../lib/providers.md`, and the film templates `../profiles/film/templates/character.md`, `location.md`, `style.md` (what a sheet, plate and lookbook contain and how they are labelled).
+**Reads first**: `../lib/state.md` (§3 bible, §Status transitions, §Decision folding), `../lib/hosts.md`, `../lib/spend.md`, `../lib/providers.md`, and the film templates `../profiles/film/templates/character.md`, `location.md`, `style.md` (what a sheet, plate and lookbook contain and how they are labelled). A music video (`project.profile` is `music-video`) uses the same templates, plus the artist's likeness and consent notes in `../profiles/music-video/breakdown.md` §The artist.
 
 **Stage**: `bible` (3) · **paid** (spend gate before every generation) · free with the manual provider. Never approves.
 

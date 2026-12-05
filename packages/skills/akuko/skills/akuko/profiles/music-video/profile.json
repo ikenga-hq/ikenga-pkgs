@@ -1,0 +1,46 @@
+{
+  "name": "music-video",
+  "label": "Music video",
+  "description": "A finished song to a music video: the song is the spine. Song sections become scenes, bars become shots, lyric lines are timed units and the master audio is the clock. The same stages, bibles, board and handoff as a short film; only intake and breakdown differ.",
+  "profile_version": 1,
+  "clock": "master-audio",
+  "defaults": {
+    "aspect_ratio": "16:9",
+    "shot_seconds": { "min": 0, "max": 10 },
+    "shot_id_pattern": "s<N>_b<M>",
+    "bars_per_shot": { "default": 2, "allowed": [1, 2, 4] }
+  },
+  "deliveries": [
+    { "id": "master", "aspect_ratio": "16:9", "status": "built", "note": "The cut and the Resolve handoff, on the master audio." },
+    { "id": "vertical", "aspect_ratio": "9:16", "from": "master", "how": "reframe", "status": "planned", "note": "A centre-weighted 9:16 crop of the master. Planned only: a full-height 9:16 crop is the middle 32% of the 16:9 frame's width, so keep each shot's subject there (crop guides); no 9:16 render yet." }
+  ],
+  "stages": [
+    { "id": "intake", "n": 0, "paid": false, "action": "intake", "review_gate": true },
+    { "id": "breakdown", "n": 1, "paid": false, "action": "breakdown", "review_gate": true },
+    { "id": "sketch", "n": 2, "paid": false, "action": "board", "review_gate": true },
+    { "id": "bible", "n": 3, "paid": true, "action": "bible", "review_gate": true },
+    { "id": "keyframes", "n": 4, "paid": true, "action": "keyframes", "review_gate": true },
+    { "id": "motion", "n": 5, "paid": true, "action": "motion", "review_gate": true },
+    { "id": "sound", "n": 6, "paid": true, "action": "sound", "review_gate": true },
+    { "id": "assemble", "n": 7, "paid": false, "action": "assemble", "review_gate": true },
+    { "id": "export", "n": 8, "paid": false, "action": "export", "review_gate": true }
+  ],
+  "units": {
+    "shot": "one to four bars of the song, starting on a bar, never longer than a model clip",
+    "lyric line": "a timed line of the lyrics on the master (audio.lines, id lyric-<n>)",
+    "beat grid": "tempo, bar starts and sections (audio/beat-grid.json), reviewed at intake",
+    "character": "bible entry; the artist is a character (profiles/music-video/breakdown.md §The artist)",
+    "location": "bible entry with plate refs",
+    "style": "bible entry with lookbook refs"
+  },
+  "shot_kinds": {
+    "performance": "the artist singing the line in frame: a lip-sync candidate",
+    "narrative": "the story the video tells",
+    "texture": "mood, detail and movement between the lines",
+    "lyric-card": "the words on screen"
+  },
+  "extensions": {
+    "breakdown": "profiles/music-video/breakdown.md",
+    "bible_templates": "profiles/film/templates/{character,location,style}.md, plus the artist notes in profiles/music-video/breakdown.md"
+  }
+}

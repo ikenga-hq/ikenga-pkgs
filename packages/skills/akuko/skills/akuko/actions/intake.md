@@ -69,6 +69,21 @@ If the person brings a **shot list** (a spreadsheet of shots, tokens and timings
 - **Intake is approved when the person approves those assets.** That opens breakdown, as for any route. The import writes the breakdown units at once, but the breakdown stage stays `locked` until then. If intake was already approved, the import puts breakdown `in-review`.
 - A project that already has shots from a screenplay breakdown is never imported into: say so, and offer a project of its own.
 
+## The person brings a song (route `song`, the music-video profile)
+
+If the person wants a **music video** for a finished song, the song is the spine: there is no screenplay to write. Rules: `../profiles/music-video/breakdown.md`. Don't ask the screenplay questions of step 4.
+
+1. **Create the project** with the profile (step 2): `cli.ts new --project <folder> --title "<title>" --profile music-video --tools <…>`. On host A, `createProject({ …, profile: 'music-video' })`.
+2. **Gather the inputs**: the song as a WAV (the finished mix), the lyrics with times (LRC, or `0:11.07 words` per line) saved in the project (`script/lyrics.lrc`), and, if the person can say where the sections start, a song map (`0:11.07 verse`, one a line). Without a song map the song is one section; ask for one. A treatment or mood note is read for the breakdown, not stored. **Invent no lyrics and no times**: if the person has words without times, ask them for times (or say a timed file is needed).
+3. **Record it** (hosts B and C):
+   ```
+   node --experimental-strip-types breakdown/cli.ts intake --project <folder> --route song \
+     --master <song.wav> --lyrics <folder>/script/lyrics.lrc [--song-map <file>] \
+     [--grid <beat-grid.json> | --bpm <n> [--first-bar <s>] [--meter 4]] [--start-tc 00:00:00:00] [--hash]
+   ```
+   With neither `--grid` nor `--bpm`, the bars are found by `studio-beat-detect` (python3 + librosa). If librosa is missing it says so and writes nothing: offer `doctor`, or the hand-written grid (`--bpm` and the first bar's time, which the person can read off their DAW). The grid is kept beside `akuko.json` as `audio/beat-grid.json`; the master is `audio.master` (the clock); the lyric lines are `audio.lines[]` (`lyric-001`…). On host A, do the same with `completeSongIntake()` from `../breakdown/song.ts` and the parsers in `../audio/beat-grid.ts`, and store the grid file with `storeAsset()` under the same name.
+4. **Stop at the review gate.** Two units wait for the person: the lyrics (`script-source`) and the beat grid (`audio-beat-grid`). Show the tempo, the bar count, the sections with their times and the lyric lines with theirs, so they can check them against the song. Breakdown opens when both are approved. Re-running with the same files changes nothing; a changed grid or lyrics file goes back to review.
+
 ## Rules it inherits
 
 - Detect the host first; read and write the project only through the host adapter (`../hosts/`).

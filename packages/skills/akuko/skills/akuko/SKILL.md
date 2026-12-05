@@ -10,7 +10,7 @@ description: |
   without an estimate, a budget cap and an explicit OK.
 
   TRIGGER when the user wants to turn a story or script into a film, storyboard
-  or animatic; mentions an `akuko.json` project; or runs any akuko action:
+  or animatic, or a song into a music video; mentions an `akuko.json` project; or runs any akuko action:
   setup / doctor / intake / breakdown / bible / board / keyframes / motion /
   sound / assemble / export / review / view / status.
 
@@ -44,8 +44,8 @@ The project format is `schema/akuko-project.ts` (`akuko.json`, JSON Schema in `s
 |---|---|---|
 | "set up akuko", "configure", "set a budget", "add my keys" | [`actions/setup.md`](actions/setup.md) | WP-08 |
 | "check my setup", "what's missing", "doctor" | [`actions/doctor.md`](actions/doctor.md) | WP-08 |
-| "make a film from this story / script", "start a project", "intake" | [`actions/intake.md`](actions/intake.md) | WP-04 |
-| "break it down", "shot list", "breakdown", "import a shot list" | [`actions/breakdown.md`](actions/breakdown.md) | WP-04 |
+| "make a film from this story / script", "start a project", "intake", "make a music video for this song", "here's my track and lyrics" | [`actions/intake.md`](actions/intake.md) (a song: §"The person brings a song", profile `music-video`) | WP-04 |
+| "break it down", "shot list", "breakdown", "import a shot list", "cut the song into shots" | [`actions/breakdown.md`](actions/breakdown.md) (a music video: §"A music video") | WP-04 |
 | "characters", "locations", "look / style", "bible" | [`actions/bible.md`](actions/bible.md) | WP-05 |
 | "storyboard", "sketch board", "beat board", "board" | [`actions/board.md`](actions/board.md) | WP-21 |
 | "key frames", "final panels", "keyframes", "continuity check" | [`actions/keyframes.md`](actions/keyframes.md) | WP-22 |
@@ -66,7 +66,7 @@ If nothing matches, run `status` and offer the next action it suggests. If an ac
 
 ## Stages
 
-`intake → breakdown → sketch → bible → keyframes → motion → sound → assemble → export` (0–8, `schema/akuko-project.ts#STAGES`; the film profile is `profiles/film/profile.json`). A stage opens only when the stages before it are approved (`lib/state.md` §Stages).
+`intake → breakdown → sketch → bible → keyframes → motion → sound → assemble → export` (0–8, `schema/akuko-project.ts#STAGES`; the film profile is `profiles/film/profile.json`, the music-video profile `profiles/music-video/profile.json`, with the same stages). A stage opens only when the stages before it are approved (`lib/state.md` §Stages).
 
 ## Review rules
 
@@ -107,5 +107,7 @@ lib/hosts.md          host detection, capabilities, manual host check
 hosts/types.ts        HostAdapter contract (G-HOST)
 hosts/{claude-artifact,local,ikenga}.ts   one adapter per host
 profiles/film/        the film profile
+profiles/music-video/ the music-video profile (song sections as scenes, bars as shots)
+audio/beat-grid.ts    the song's beat grid (studio-beat-detect or by hand), song map and timed lyrics
 schema/               akuko.json format (G-SCHEMA)
 ```

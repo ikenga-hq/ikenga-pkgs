@@ -3,17 +3,24 @@
  *
  *   node --experimental-strip-types breakdown/cli.ts <command> --project <dir> [options]
  *
- *   new     --title <t> [--logline <l>] [--source <credit>] [--runtime <s>] [--tools <a,b,…>]
+ *   new     --title <t> [--logline <l>] [--source <credit>] [--runtime <s>] [--profile film|music-video] [--tools <a,b,…>]
  *           create <dir>/akuko.json (refuses to overwrite one)
  *   intake  --route screenplay|adapt|direct|import
  *           record script/source.md (+ script/screenplay.fountain) and put intake in review;
  *           `import` needs no source text (optional --film-script <md>, --sheet <file>)
+ *   intake  --route song --master <wav> --lyrics <lrc|txt> [--song-map <txt>]
+ *           [--grid <json> | --bpm <n> [--first-bar <s>] [--meter <n>]] [--start-tc <tc>] [--hash]
+ *           music video: record the master (the clock), the beat grid (audio/beat-grid.json; from
+ *           studio-beat-detect unless --grid or --bpm gives it by hand) and the timed lyrics
+ *   plan    [--proposal <file.json>]
+ *           music video: print the sections and the shots the song will be cut into; writes nothing
  *   import  --sheet <xlsx|csv> [--lines <quotes.csv>] [--film-script <md>] [--master <wav>] [--mapping <json>]
  *           [--cards-dir <dir>] [--clips-dir <dir>] [--tokens <csv>] [--lighting <csv>] [--fps <n>] [--start-tc <tc>]
  *           [--hash] [--title <t>] [--dry-run]
  *           turn an existing shot list into the breakdown (breakdown/import/); re-running updates by sheet id
  *   apply   --proposal <file.json>
  *           write the breakdown from the agent's proposal; a project that already has shots is left alone
+ *           (music video: the proposal is optional, and the cuts come from the beat grid)
  *   tag     [--prose]
  *           add missing [[sc<N>_sh<M>]] notes to a tagged copy, script/screenplay.tagged.fountain (or
  *           script/source.tagged.md with --prose); the approved script itself is never written
@@ -28,14 +35,16 @@
 import { existsSync } from 'node:fs';
 import { mkdir, readFile } from 'node:fs/promises';
 import { basename, dirname, join, resolve } from 'node:path';
-import { pathToFileURL } from 'node:url';
+import { fileURLToPath, pathToFileURL } from 'node:url';
 import { detectHostRecord } from '../setup/host-record.ts';
 import { createLocalHost, writeFileAtomic } from '../hosts/local.ts';
 import { applyBreakdown, ProposalError, tagScriptCopy, taggedPathFor, withTaggedCopy } from './apply.ts';
 import { completeIntake, createProject, SCREENPLAY_PATH, SOURCE_PATH, type IntakeRoute } from './intake.ts';
 import { formatIssues, hasErrors, isImported, lintShots, lintSheetIdsInScript, lintTags } from './lint.ts';
 import { cardResolver, clipResolver, describeMaster, formatSummary, importSheet, ImportError, loadCsvTable, loadSheet, projectUri, resolveMapping, type MappingOverride } from './import/index.ts';
-import { FpsSchema } from '../schema/akuko-project.ts';
+import { FpsSchema, type AkukoProject } from '../schema/akuko-project.ts';
+import { BEAT_GRID_URI, fromBeatDetect, gridFromTempo, parseBeatGrid, parseLyrics, parseSongMap, readBeatGrid, runBeatDetect, writeBeatGrid, type BeatGrid } from '../audio/beat-grid.ts';
+import { applySongBreakdown, completeSongIntake, formatPlan, gridFileProblem, isSongProject, lintSong, planFor, snappedSections, SongProposalSchema } from './song.ts';
 
 export interface CliResult { code: number; out: string }
 
@@ -61,18 +70,99 @@ export async function run(argv: string[], now: () => Date = () => new Date()): P
   const path = (rel: string) => join(dir, ...rel.split('/'));
   const out: string[] = [];
 
+  /** Music video intake: the master, the beat grid and the timed lyrics (breakdown/song.ts). */
+  const songIntake = async (project: AkukoProject): Promise<CliResult> => {
+    const masterFile = str(opt.get('master'));
+    const lyricsFile = str(opt.get('lyrics'));
+    if (!masterFile || !lyricsFile) return { code: 2, out: 'akuko: --master <wav> and --lyrics <lrc|txt> are required for the song route.' };
+    const master = await describeMaster(dir, masterFile, { startTc: str(opt.get('start-tc')), hash: opt.has('hash') });
+    const mapFile = str(opt.get('song-map'));
+    const sections = mapFile !== undefined ? parseSongMap(await readFile(mapFile, 'utf8'), master.duration_s) : undefined;
+    const gridFile = str(opt.get('grid'));
+    const bpm = str(opt.get('bpm'));
+    // A grid already stored (perhaps corrected by hand) is kept unless the person asks for a new one.
+    const stored = gridFile === undefined && bpm === undefined && !opt.has('redetect') ? await readBeatGrid(dir, master.duration_s) : undefined;
+    let grid: BeatGrid;
+    let how: string;
+    if (stored !== undefined) {
+      grid = sections ? parseBeatGrid({ ...stored, sections }, master.duration_s) : stored;
+      how = `kept from ${BEAT_GRID_URI} (--redetect, --bpm or --grid to replace it)`;
+    } else if (gridFile !== undefined) {
+      const g = parseBeatGrid(JSON.parse(await readFile(gridFile, 'utf8')), master.duration_s);
+      grid = sections ? parseBeatGrid({ ...g, sections }, master.duration_s) : g;
+      how = `from ${gridFile}`;
+    } else if (bpm !== undefined) {
+      const first = str(opt.get('first-bar'));
+      const meter = str(opt.get('meter'));
+      grid = gridFromTempo({ bpm: Number(bpm), durationS: master.duration_s, ...(first !== undefined && { firstBarS: Number(first) }), ...(meter !== undefined && { meter: Number(meter) }), ...(sections && { sections }) });
+      how = `by hand at ${bpm} bpm`;
+    } else {
+      const meter = str(opt.get('meter'));
+      const r = runBeatDetect(masterFile, { ...(meter !== undefined && { meter: Number(meter) }) });
+      if (!r.ok) return { code: 1, out: `${r.message}\nNothing written.` };
+      grid = fromBeatDetect(r.analysis, { durationS: master.duration_s, ...(sections && { sections }) });
+      how = 'by studio-beat-detect (librosa)';
+    }
+    // Lines end at the sections as the cut snaps them, so none crosses a scene.
+    const lyrics = parseLyrics(await readFile(lyricsFile, 'utf8'), { durationS: master.duration_s, sections: snappedSections(grid, master.duration_s) });
+    // The stored grid is only replaced once the whole intake is known to be good.
+    const next = completeSongIntake(project, { master, grid, lyrics, lyricsUri: projectUri(dir, lyricsFile), now });
+    const changed = await writeBeatGrid(dir, grid);
+    await host.writeState(next);
+    const bars = grid.downbeats_s.length;
+    return { code: 0, out: [
+      `Intake recorded (route: song). Master ${master.duration_s.toFixed(2)} s; beat grid ${how}: ${grid.bpm} bpm, ${bars} bars, ${grid.sections.length} section${grid.sections.length === 1 ? '' : 's'} (${grid.sections.map((x) => x.label).join(', ')}); ${lyrics.length} lyric line${lyrics.length === 1 ? '' : 's'}.`,
+      `The lyrics and the beat grid are waiting for review; breakdown opens when they are approved.${changed ? '' : ' (The stored grid was already this one.)'}`,
+    ].join('\n') };
+  };
+
+  /** Music video breakdown: plan, apply, lint (tag has nothing to do: shots are placed by time). */
+  const songBreakdown = async (project: AkukoProject): Promise<CliResult> => {
+    if (cmd === 'tag') return { code: 0, out: 'Nothing to tag: a music video\'s shots are placed by time on the master, not by script paragraphs.' };
+    const grid = await readBeatGrid(dir, project.audio.master?.duration_s);
+    if (!grid) return { code: 1, out: 'akuko: this music video has no beat grid yet; run intake --route song first.' };
+    // The grid the cut uses must be the one a person reviewed at intake.
+    const problem = gridFileProblem(project, await readFile(path(BEAT_GRID_URI), 'utf8'));
+    if (problem) return { code: 1, out: `akuko: ${problem}. Nothing written.` };
+    if (cmd === 'lint') {
+      const issues = lintSong(project, grid);
+      return { code: hasErrors(issues) ? 1 : 0, out: formatIssues(issues) };
+    }
+    const file = str(opt.get('proposal'));
+    const input = file !== undefined ? JSON.parse(await readFile(file, 'utf8')) as unknown : {};
+    if (cmd === 'plan') {
+      const parsed = SongProposalSchema.safeParse(input);
+      if (!parsed.success) return { code: 1, out: `akuko: the proposal is not usable: ${parsed.error.issues.map((i) => `${i.path.join('.')}: ${i.message}`).join('; ')}` };
+      return { code: 0, out: formatPlan(planFor(project, grid, parsed.data)) };
+    }
+    const r = applySongBreakdown(project, grid, input, { now });
+    if (r.skipped) return { code: 0, out: `Nothing created: ${r.reason}.` };
+    if (hasErrors(r.lint)) return { code: 1, out: `Nothing written. Fix these and apply again:\n${formatIssues(r.lint)}` };
+    await host.writeState(r.project);
+    const c = r.created;
+    const total = r.project.shots.reduce((t, s) => t + (s.duration_s ?? 0), 0);
+    out.push(`Wrote ${c.scenes} sections as scenes and ${c.shots} shots on the bars (${total.toFixed(2)} s); checklist: ${c.characters} characters, ${c.locations} locations, ${c.styles} styles. All are waiting for review.`);
+    if (r.lint.length > 0) out.push(formatIssues(r.lint));
+    return { code: 0, out: out.join('\n') };
+  };
+
   try {
     if (cmd === 'new') {
       const title = str(opt.get('title'));
       if (!title) return { code: 2, out: 'akuko: --title is required.' };
       if (existsSync(host.projectFile)) return { code: 1, out: `akuko: ${host.projectFile} already exists; not overwriting it.` };
       const runtime = str(opt.get('runtime'));
+      const profile = str(opt.get('profile'));
+      if (profile !== undefined && (!/^[a-z0-9-]+$/.test(profile) || !existsSync(fileURLToPath(new URL(`../profiles/${profile}/profile.json`, import.meta.url))))) {
+        return { code: 2, out: `akuko: there is no "${profile}" profile (profiles/<name>/profile.json); use film or music-video.` };
+      }
       const p = createProject({
         title,
         now,
         ...(str(opt.get('logline')) !== undefined && { logline: str(opt.get('logline'))! }),
         ...(str(opt.get('source')) !== undefined && { source: str(opt.get('source'))! }),
         ...(runtime !== undefined && { runtime_s: Number(runtime) }),
+        ...(str(opt.get('profile')) !== undefined && { profile: str(opt.get('profile'))! }),
       });
       await mkdir(dirname(host.projectFile), { recursive: true });
       await host.writeState({ ...p, host: detectHostRecord(str(opt.get('tools'))?.split(',').filter(Boolean)) });
@@ -118,10 +208,14 @@ Wrote ${host.projectFile}. Every unit is waiting for review; nothing is approved
 
     const project = await host.readState();
 
+    if (cmd === 'intake' && str(opt.get('route')) === 'song') return await songIntake(project);
+
+    if (isSongProject(project) && (cmd === 'plan' || cmd === 'apply' || cmd === 'lint' || cmd === 'tag')) return await songBreakdown(project);
+
     if (cmd === 'intake') {
       const route = str(opt.get('route')) as IntakeRoute | undefined;
       if (route !== 'screenplay' && route !== 'adapt' && route !== 'direct' && route !== 'import') {
-        return { code: 2, out: 'akuko: --route must be screenplay, adapt, direct or import.' };
+        return { code: 2, out: 'akuko: --route must be screenplay, adapt, direct, import or song.' };
       }
       if (route === 'import') {
         const script = str(opt.get('film-script'));
@@ -191,10 +285,11 @@ Wrote ${host.projectFile}. Every unit is waiting for review; nothing is approved
       return { code: hasErrors(issues) ? 1 : 0, out: formatIssues(issues) };
     }
 
-    return { code: 2, out: 'akuko: command must be new, intake, import, apply, tag or lint.' };
+    return { code: 2, out: 'akuko: command must be new, intake, import, plan, apply, tag or lint.' };
   } catch (err) {
     if (err instanceof ProposalError) return { code: 1, out: err.message };
-    return { code: 1, out: `akuko: ${err instanceof Error ? err.message : String(err)}` };
+    const msg = err instanceof Error ? err.message : String(err);
+    return { code: 1, out: msg.startsWith('akuko: ') ? msg : `akuko: ${msg}` };
   }
 }
 

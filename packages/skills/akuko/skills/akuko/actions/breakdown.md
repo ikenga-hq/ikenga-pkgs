@@ -93,6 +93,16 @@ node --experimental-strip-types breakdown/cli.ts import --project <folder> --she
 4. **Lint** (`cli.ts lint`) knows imported shots: no 10 s cap, no 5 s floor, no canonical-id warning, no script-tag warnings. A `SPLIT` note, more than two principals, or a shot that starts before the previous scene ended is a warning; each sheet id missing from the film script is a warning.
 5. **Stop at the review gate.** Report the counts, what was left out and why, the warnings, and that **intake is waiting for the person** (the shot list file, and the film script), and that breakdown opens when they approve it. Say that nothing is approved. Don't start the sketch board.
 
+## A music video (`project.profile` is `music-video`)
+
+**Reads first**: `../profiles/music-video/breakdown.md` instead of the film rules. Sections become scenes, bars become shots, and the master audio is the clock. Step 0 holds (refuse until intake is approved; a project with shots changes nothing). Steps 1 to 6 are replaced by:
+
+1. **Read the song map and the lyrics** the person approved at intake, and their treatment or mood note if they gave one.
+2. **See the cut**: `cli.ts plan --project <folder>` prints each section and the shots it will be cut into (ids `s<N>_b<M>`, bars, film times). Code makes every cut on a bar start and keeps every shot within the clip limit; you never move a cut.
+3. **Write the proposal** (`profiles/music-video/breakdown.md` §The proposal): `bars_per_shot` (1, 2 or 4) and the look of each section, overrides for single shots by the ids `plan` printed, and the checklist (the artist as a `Principal` character, the locations, the look). Run `plan --proposal <file>` again after changing `bars_per_shot`: the ids change with it.
+4. **Apply and lint**: `cli.ts apply --project <folder> --proposal <file>` (writes only if lint has no errors), then `cli.ts lint`. There is nothing to tag: shots are placed by time, not by script paragraphs. On host A use `applySongBreakdown()` and `lintSong()` from `../breakdown/song.ts` with the grid read from the stored `audio/beat-grid.json`.
+5. **Stop at the review gate.** Report the sections, the shot count and total time, which shots carry which lyric lines, the shot kinds, the checklist and any lint warnings. Say that the 9:16 reframe is planned only (keep the subject in the middle third). Don't start the sketch.
+
 ## Rules it inherits
 
 - Detect the host first; read and write the project only through the host adapter (`../hosts/`).
