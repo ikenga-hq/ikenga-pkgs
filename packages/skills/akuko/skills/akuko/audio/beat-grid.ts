@@ -199,9 +199,14 @@ export function runBeatDetect(audio: string, o: { meter?: number; python?: strin
   const env = o.env ?? process.env;
   const script = o.script ?? beatDetectScript(env);
   if (!script) return { ok: false, missing: 'script', message: `akuko: studio-beat-detect is not installed (beat_detect.py not found; set AKUKO_BEAT_DETECT to its path). ${MANUAL_HINT}` };
-  const pythons = o.python ? [o.python] : [env.AKUKO_PYTHON, 'python3', 'python'].filter((p): p is string => !!p);
-  for (const py of pythons) {
-    const r = spawnSync(py, [script, '--audio', audio, '--meter', String(o.meter ?? 4)], { encoding: 'utf8', env, maxBuffer: 64 * 1024 * 1024 });
+  // On Windows the launcher `py -3` is often the only Python on the PATH.
+  const pythons: string[][] = o.python ? [[o.python]] : [
+    ...(env.AKUKO_PYTHON ? [[env.AKUKO_PYTHON]] : []), ['python3'], ['python'], ...(process.platform === 'win32' ? [['py', '-3']] : []),
+  ];
+  for (const [cmd, ...pre] of pythons) {
+    const py = [cmd, ...pre].join(' ');
+    // `--audio=<path>`: a path that starts with "-" is still read as the path.
+    const r = spawnSync(cmd!, [...pre, script, `--audio=${audio}`, `--meter=${o.meter ?? 4}`], { encoding: 'utf8', env, maxBuffer: 64 * 1024 * 1024 });
     if (r.error) continue; // not on PATH: try the next name
     if (r.status === 3 || /No module named ['"]?librosa/.test(r.stderr ?? '')) {
       return { ok: false, missing: 'librosa', message: `akuko: librosa is not installed for ${py} (pip install librosa). ${MANUAL_HINT}` };
@@ -217,15 +222,16 @@ export function runBeatDetect(audio: string, o: { meter?: number; python?: strin
       return { ok: false, missing: 'failed', message: `akuko: beat detection printed something that is not JSON. ${MANUAL_HINT}` };
     }
   }
-  return { ok: false, missing: 'python', message: `akuko: no Python found (tried ${pythons.join(', ')}). ${MANUAL_HINT}` };
+  return { ok: false, missing: 'python', message: `akuko: no Python found (tried ${pythons.map((p) => p.join(' ')).join(', ')}). ${MANUAL_HINT}` };
 }
 
 // ── the song map and the lyrics ─────────────────────────────────────────
 
-/** `m:ss.xx`, `mm:ss.xx` or `h:mm:ss.xx` to seconds. */
+/** `m:ss.xx`, `mm:ss.xx` or `h:mm:ss.xx` to seconds; undefined for anything else, including `0:75`. */
 export function parseClock(s: string): number | undefined {
   const m = /^(?:(\d+):)?(\d{1,2}):(\d{2}(?:\.\d+)?)$/.exec(s.trim());
   if (!m) return undefined;
+  if (Number(m[3]) >= 60 || (m[1] !== undefined && Number(m[2]) >= 60)) return undefined;
   return Number(m[1] ?? 0) * 3600 + Number(m[2]) * 60 + Number(m[3]);
 }
 
@@ -265,28 +271,37 @@ export const isLyricLine = (l: Pick<AudioLine, 'id'>): boolean => new RegExp(`^$
  * plain text with a time first (`0:11.07 text`). A stamp with no text ends the
  * line before it. A line otherwise ends where the next one starts, at the end
  * of its section, or at the end of the master, whichever comes first. LRC tags
- * (`[ar:…]`, `[ti:…]`) and `#` lines are skipped.
+ * (`[ar:…]`, `[ti:…]`) and `#` lines are skipped, except `[offset:<ms>]`,
+ * which moves every stamp earlier by that many milliseconds (later when
+ * negative), as LRC players do. Word stamps inside a line (`<00:12.30>`) are
+ * dropped. Pass the sections as the cut snaps them (`snappedSections`), so no
+ * line crosses a scene.
  */
 export function parseLyrics(text: string, o: { durationS: number; sections?: BeatGridSection[] }): LyricLine[] {
   const stamps: { t: number; text: string }[] = [];
+  const words = (x: string): string => x.replace(/<[\d:.]+>/g, '').replace(/\s+/g, ' ').trim();
+  let offsetS = 0;
   text.replace(/\r\n/g, '\n').split('\n').forEach((raw, i) => {
     const l = raw.trim();
+    const offset = /^\[offset:\s*([+-]?\d+)\s*\]$/i.exec(l);
+    if (offset) { offsetS = Number(offset[1]) / 1000; return; }
     if (comment(l) || /^\[[a-z]+:.*\]$/i.test(l)) return;
     const lrc = /^((?:\[[\d:.]+\])+)(.*)$/.exec(l);
     if (lrc) {
-      const words = lrc[2]!.trim();
+      const text = words(lrc[2]!);
       for (const s of lrc[1]!.match(/\[([\d:.]+)\]/g)!) {
         const t = parseClock(s.slice(1, -1));
         if (t === undefined) throw new BeatGridError(`akuko: lyrics line ${i + 1} has a time that is not m:ss.xx: ${s}`);
-        stamps.push({ t, text: words });
+        stamps.push({ t, text });
       }
       return;
     }
     const plain = /^([\d:.]+)\s+(.*)$/.exec(l);
     const t = plain ? parseClock(plain[1]!) : undefined;
     if (!plain || t === undefined) throw new BeatGridError(`akuko: lyrics line ${i + 1} has no time (write "[m:ss.xx] words" or "m:ss.xx words"): ${l}`);
-    stamps.push({ t, text: plain[2]!.trim() });
+    stamps.push({ t, text: words(plain[2]!) });
   });
+  for (const st of stamps) st.t = Math.max(0, Math.round((st.t - offsetS) * 1e6) / 1e6);
   stamps.sort((a, b) => a.t - b.t);
   const out: LyricLine[] = [];
   stamps.forEach((s, i) => {

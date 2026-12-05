@@ -4,6 +4,7 @@
 // (intake -> breakdown -> rough cut -> Resolve handoff), with the rough cut and the FCPXML on the same frames.
 
 import assert from 'node:assert/strict';
+import { createHash } from 'node:crypto';
 import { readFileSync } from 'node:fs';
 import { copyFile, mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
@@ -13,7 +14,7 @@ import { fileURLToPath } from 'node:url';
 import { AkukoProjectSchema, type AkukoProject } from '../schema/akuko-project.ts';
 import { checkIntegrity } from '../schema/integrity.ts';
 import { createLocalHost } from '../hosts/local.ts';
-import { gridFromTempo, isLyricLine, parseBeatGrid, parseLyrics, readBeatGrid, type BeatGrid } from '../audio/beat-grid.ts';
+import { gridFromTempo, isLyricLine, parseBeatGrid, parseLyrics, readBeatGrid, serializeBeatGrid, type BeatGrid } from '../audio/beat-grid.ts';
 import { clickTrackWav, SONG } from '../fixtures/music-video-synthetic/click.ts';
 import { PNG_BYTES } from '../providers/gemini-image/__fixtures__/mock-net.ts';
 import { parseXml, type XmlNode } from '../handoff/__fixtures__/xml.ts';
@@ -24,7 +25,7 @@ import { ROUGHCUT_ID, type RoughPlan, type RoughRunner } from '../assemble/rough
 import { run } from './cli.ts';
 import { createProject } from './intake.ts';
 import { hasErrors, lintShots } from './lint.ts';
-import { applySongBreakdown, completeSongIntake, planSong, songProfile, songShotKind, SONG_SHOT_ID } from './song.ts';
+import { applySongBreakdown, completeSongIntake, lintSong, planSong, songProfile, songShotKind, SONG_SHOT_ID } from './song.ts';
 
 const FIX = fileURLToPath(new URL('../fixtures/music-video-synthetic/', import.meta.url));
 const roots: string[] = [];
@@ -85,7 +86,7 @@ describe('music-video profile: cutting the song', () => {
     const g = gridFromTempo({ bpm: 20, durationS: 24, meter: 4 }); // a bar is 12 s, a beat 3 s
     const plan = planSong(g, 24, { maxS: 10, barsPerShot: () => 1 });
     const shots = plan[0]!.shots;
-    assert.deepEqual(shots.map((s) => [s.id, s.in_s, s.out_s]), [['s1_b1', 0, 9], ['s1_b1A', 9, 12], ['s1_b2', 12, 21], ['s1_b2A', 21, 24]]);
+    assert.deepEqual(shots.map((s) => [s.id, s.in_s, s.out_s]), [['s1_b1', 0, 6], ['s1_b1A', 6, 12], ['s1_b2', 12, 18], ['s1_b2A', 18, 24]], 'at the beat nearest an even split: no sliver pieces');
     assert.ok(shots.every((s) => s.split));
   });
 
@@ -174,6 +175,38 @@ describe('music-video profile: the breakdown', () => {
     assert.throws(() => applySongBreakdown(noMaster, grid, {}), /no master audio/);
   });
 
+  it('intake back in review locks breakdown again, and the breakdown waits for intake to be approved', () => {
+    const { project, grid } = readyProject();
+    assert.equal(project.stages.breakdown.state, 'not-started');
+    const moved = { ...grid, downbeats_s: grid.downbeats_s.map((t, i) => (i === 0 ? t : t + 0.01)) };
+    const again = completeSongIntake(project, {
+      master: project.audio.master!, grid: moved, lyrics: parseLyricsFor(readFileSync(join(FIX, 'lyrics.lrc'), 'utf8'), grid), lyricsUri: 'script/lyrics.lrc', now: T0,
+    });
+    const asset = again.assets.find((a) => a.id === 'audio-beat-grid')!;
+    assert.equal(asset.status, 'pending-review', 'a changed grid goes back to review');
+    assert.match(asset.comments.at(-1)!.text, /beat grid changed/);
+    assert.equal(again.stages.intake.state, 'in-review');
+    assert.equal(again.stages.breakdown.state, 'locked', 'breakdown locks again');
+    assert.throws(() => applySongBreakdown(again, moved, {}), /intake must be approved first/);
+    const open = { ...again, stages: { ...again.stages, breakdown: { state: 'not-started' as const } } };
+    assert.throws(() => applySongBreakdown(open, moved, {}), /intake must be approved first/, 'even when the breakdown stage was left open');
+  });
+
+  it('song intake refuses a film project and a project that already has scenes', () => {
+    const { grid } = readyProject();
+    const song = {
+      master: { uri: 'audio/master.wav', duration_s: SONG.seconds, sample_rate: 22050, start_tc: '00:00:00:00' }, grid,
+      lyrics: parseLyricsFor(readFileSync(join(FIX, 'lyrics.lrc'), 'utf8'), grid), lyricsUri: 'script/lyrics.lrc', now: T0,
+    };
+    const film = createProject({ title: 'A Film', now: T0 });
+    film.script.screenplay = 'script/screenplay.fountain';
+    assert.throws(() => completeSongIntake(film, song), /not a music video; start one with `new --profile music-video`/);
+    assert.equal(film.script.screenplay, 'script/screenplay.fountain', 'the film is left as it was');
+    const withScenes = createProject({ title: 'Synthetic Song', profile: 'music-video', now: T0 });
+    withScenes.scenes = [{ id: 's1', heading: 'intro' }];
+    assert.throws(() => completeSongIntake(withScenes, song), /already has a breakdown/);
+  });
+
   it('lint: song shots keep the clip limit but not the 5 s floor or the sc<N>_sh<M> id; film lint is unchanged', () => {
     const { project, grid } = readyProject();
     const p = applySongBreakdown(project, grid, {}, { now: T0 }).project;
@@ -184,6 +217,16 @@ describe('music-video profile: the breakdown', () => {
     const long = structuredClone(p);
     long.shots[0]!.duration_s = 11;
     assert.ok(lintShots(long).some((i) => i.rule === 'duration-too-long' && i.severity === 'error'));
+    // Shorter than one beat (0.67 s at 90 bpm): a warning; a piece of a long bar with no beats in the grid: no off-bar.
+    const tiny = structuredClone(p);
+    tiny.shots[0]!.film = { ...tiny.shots[0]!.film!, in_s: 0, out_s: 0.5 };
+    assert.ok(lintSong(tiny, grid).some((i) => i.shot === tiny.shots[0]!.id && i.rule === 'duration-short' && i.severity === 'warning'));
+    assert.ok(!lintSong(p, grid).some((i) => i.rule === 'duration-short'), 'no bar shot is shorter than a beat');
+    const slow = gridFromTempo({ bpm: 20, durationS: 24 });
+    const even = structuredClone(p);
+    even.shots = [{ ...p.shots[0]!, id: 's1_b1A', film: { ...p.shots[0]!.film!, in_s: 5, out_s: 12 } }];
+    assert.ok(!lintSong(even, { ...slow, beats_s: undefined } as BeatGrid).some((i) => i.rule === 'off-bar'));
+    assert.ok(lintSong(even, slow).some((i) => i.rule === 'off-bar'), 'with beats in the grid, a piece must start on one');
   });
 });
 
@@ -270,10 +313,51 @@ describe('music-video profile: the CLI', () => {
     assert.equal((await state()).audio.lines!.length, 10);
   });
 
-  it('the song route is named among the intake routes', async () => {
-    const { cli } = await songFolder();
+  it('the song route is named among the intake routes; new --profile must name a profile that exists', async () => {
+    const { dir, cli, state } = await songFolder();
+    const bad = await cli('new', '--title', 'A Film', '--profile', 'musicvideo');
+    assert.equal(bad.code, 2);
+    assert.match(bad.out, /no "musicvideo" profile/);
     await cli('new', '--title', 'A Film');
     assert.match((await cli('intake', '--route', 'nonsense')).out, /screenplay, adapt, direct, import or song/);
+    // A film project is never turned into a music video.
+    const r = await cli('intake', '--route', 'song', '--master', join(dir, 'audio', 'master.wav'), '--lyrics', join(dir, 'script', 'lyrics.lrc'), '--bpm', '90');
+    assert.equal(r.code, 1);
+    assert.match(r.out, /not a music video; start one with `new --profile music-video`/);
+    assert.doesNotMatch(r.out, /akuko: akuko:/, 'one prefix');
+    assert.equal((await state()).project.profile, 'film');
+  });
+
+  it('a second intake keeps a hand-corrected grid unless asked to replace it; a grid edited after intake stops the breakdown', async () => {
+    const { dir, cli, state } = await songFolder();
+    await cli('new', '--title', 'Synthetic Song', '--profile', 'music-video');
+    const base = ['intake', '--route', 'song', '--master', join(dir, 'audio', 'master.wav'), '--lyrics', join(dir, 'script', 'lyrics.lrc'), '--song-map', join(FIX, 'song-map.txt')];
+    assert.equal((await cli(...base, '--grid', join(FIX, 'beat-grid.manual.json'))).code, 0);
+    // The person corrects the stored grid by hand, then runs intake again with no grid flag: it is kept (no detection).
+    const file = join(dir, 'audio', 'beat-grid.json');
+    const fixed = { ...manualGrid(), bpm: 90.5 };
+    await writeFile(file, serializeBeatGrid(fixed));
+    const again = await cli(...base);
+    assert.equal(again.code, 0, again.out);
+    assert.match(again.out, /kept from audio\/beat-grid\.json/);
+    assert.equal((await readBeatGrid(dir))!.bpm, 90.5);
+    let p = await state();
+    const asset = p.assets.find((a) => a.id === 'audio-beat-grid')!;
+    assert.equal(asset.status, 'pending-review');
+    assert.equal(asset.file!.hash, createHash('sha256').update(readFileSync(file)).digest('hex'), 'the reviewed file is recorded by its hash');
+    // Approved, then edited behind akuko's back: the breakdown refuses until intake records it again.
+    const host = createLocalHost({ projectDir: dir });
+    p = await host.readState();
+    p.stages.intake = { state: 'approved' };
+    p.stages.breakdown = { state: 'not-started' };
+    for (const a of p.assets) a.status = 'approved';
+    await host.writeState(p);
+    await writeFile(file, serializeBeatGrid({ ...fixed, bpm: 91 }));
+    const before = readFileSync(join(dir, 'akuko.json'), 'utf8');
+    const refused = await cli('apply');
+    assert.equal(refused.code, 1);
+    assert.match(refused.out, /audio\/beat-grid\.json changed since intake recorded it/);
+    assert.equal(readFileSync(join(dir, 'akuko.json'), 'utf8'), before, 'nothing written');
   });
 });
 

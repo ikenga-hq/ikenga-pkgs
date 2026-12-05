@@ -14,6 +14,7 @@
  * set of shots: on a project that has shots it changes nothing.
  */
 
+import { createHash } from 'node:crypto';
 import { readFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import { z } from 'zod';
@@ -30,7 +31,8 @@ import {
   type Shot,
 } from '../schema/akuko-project.ts';
 import { checkIntegrity } from '../schema/integrity.ts';
-import { BEAT_GRID_ASSET_ID, BEAT_GRID_URI, isLyricLine, type BeatGrid, type LyricLine } from '../audio/beat-grid.ts';
+import { BEAT_GRID_ASSET_ID, BEAT_GRID_URI, isLyricLine, serializeBeatGrid, type BeatGrid, type BeatGridSection, type LyricLine } from '../audio/beat-grid.ts';
+import { relockLaterStages } from '../decisions/fold.ts';
 import { alreadyBrokenDown, ProposalError } from './apply.ts';
 import { lintShots, SONG_SHOT_ID, type LintIssue } from './lint.ts';
 
@@ -63,10 +65,13 @@ export interface SongIntake {
   lyrics: LyricLine[];
   /** Where the lyrics file is, relative to the project. */
   lyricsUri: string;
-  /** True when the stored grid file was just written with different content. */
-  gridChanged?: boolean;
   now?: () => Date;
 }
+
+/** The sha256 of the grid file as stored (`serializeBeatGrid`): recorded on the `audio-beat-grid` asset at intake. */
+export const beatGridHash = (g: BeatGrid): string => createHash('sha256').update(serializeBeatGrid(g)).digest('hex');
+/** The sha256 of a grid file's text as it is on disk. */
+export const beatGridTextHash = (text: string): string => createHash('sha256').update(text).digest('hex');
 
 function intakeAsset(id: string, name: string, uri: string, mime: string, tag: string, now: string): Asset {
   return {
@@ -83,16 +88,16 @@ function intakeAsset(id: string, name: string, uri: string, mime: string, tag: s
  * nothing; a changed grid or lyrics file sends its unit back to review.
  */
 export function completeSongIntake(project: AkukoProject, s: SongIntake): AkukoProject {
-  if (project.shots.length > 0) throw new ProposalError(['this project already has shots; the song can no longer be replaced (start a new project for a different song)']);
+  if (!isSongProject(project)) throw new ProposalError([`this is a ${project.project.profile} project, not a music video; start one with \`new --profile ${SONG_PROFILE}\``]);
+  if (project.shots.length > 0 || project.scenes.length > 0) throw new ProposalError(['this project already has a breakdown; the song can no longer be replaced (start a new project for a different song)']);
   const now = (s.now ?? (() => new Date()))().toISOString();
   const out = structuredClone(project);
-  out.project.profile = SONG_PROFILE;
   const lines: AudioLine[] = s.lyrics.map((l) => ({ id: l.id, kind: 'spoken', film_in_s: l.in_s, film_out_s: l.out_s, text: l.text }));
   const before = JSON.stringify((out.audio.lines ?? []).filter(isLyricLine));
   const lyricsChanged = before !== JSON.stringify(lines) || out.script.source !== s.lyricsUri;
   out.audio = { ...out.audio, master: s.master, lines: [...(out.audio.lines ?? []).filter((l) => !isLyricLine(l)), ...lines] };
   out.script.source = s.lyricsUri;
-  delete out.script.screenplay;
+  const hash = beatGridHash(s.grid);
   const upsert = (a: Asset, changed: boolean, what: string) => {
     const i = out.assets.findIndex((x) => x.id === a.id);
     if (i < 0) { out.assets.push(a); return; }
@@ -104,9 +109,13 @@ export function completeSongIntake(project: AkukoProject, s: SongIntake): AkukoP
     };
   };
   upsert(intakeAsset('script-source', 'Lyrics', s.lyricsUri, 'text/plain', 'lyrics', now), lyricsChanged, 'lyrics');
-  upsert(intakeAsset(BEAT_GRID_ASSET_ID, 'Beat grid and sections', BEAT_GRID_URI, 'application/json', 'beat-grid', now), s.gridChanged === true, 'beat grid');
+  const gridAsset = intakeAsset(BEAT_GRID_ASSET_ID, 'Beat grid and sections', BEAT_GRID_URI, 'application/json', 'beat-grid', now);
+  gridAsset.file = { ...gridAsset.file!, hash };
+  upsert(gridAsset, out.assets.find((a) => a.id === BEAT_GRID_ASSET_ID)?.file?.hash !== hash, 'beat grid');
+  // Intake sent back to review: every stage that had opened after it locks again (decisions/fold.ts).
   if (out.assets.some((a) => a.stage === 'intake' && a.status !== 'approved') && out.stages.intake.state === 'approved') {
     out.stages.intake = { state: 'in-review' };
+    relockLaterStages(out, 'intake');
   }
   if (out.stages.intake.state === 'in-progress' || out.stages.intake.state === 'not-started') out.stages.intake = { state: 'in-review' };
   out.current_stage = 'intake';
@@ -115,6 +124,17 @@ export function completeSongIntake(project: AkukoProject, s: SongIntake): AkukoP
   const integrity = checkIntegrity(valid);
   if (integrity.length > 0) throw new ProposalError(integrity.map((i) => `${i.path}: ${i.message}`));
   return valid;
+}
+
+/**
+ * Is the stored grid the one a person reviewed at intake? `text` is the file
+ * as it is on disk. Undefined when it is; otherwise why not.
+ */
+export function gridFileProblem(p: AkukoProject, text: string): string | undefined {
+  const recorded = p.assets.find((a) => a.id === BEAT_GRID_ASSET_ID)?.file?.hash;
+  if (recorded === undefined) return `the project records no beat grid; run intake --route song first`;
+  if (beatGridTextHash(text) !== recorded) return `${BEAT_GRID_URI} changed since intake recorded it (a hand edit?); run intake --route song again so the new grid is reviewed, then break it down`;
+  return undefined;
 }
 
 // ── cutting the song into shots ─────────────────────────────────────────
@@ -148,6 +168,18 @@ const EPS = 1e-6;
  * than most of a bar joins the last bar. Pure and deterministic: the same
  * grid gives the same cuts.
  */
+/**
+ * The sections as the cut uses them: each start moved to the nearest bar start
+ * (the first at 0), each running to the next, the last to the end of the
+ * master. Lyric lines are clamped to these at intake, so none crosses a scene.
+ */
+export function snappedSections(grid: BeatGrid, durationS: number): BeatGridSection[] {
+  const marks = [0, ...grid.downbeats_s.filter((t) => t > EPS && t < durationS - EPS)];
+  const snap = (t: number): number => marks.reduce((best, m) => (Math.abs(m - t) < Math.abs(best - t) ? m : best), 0);
+  const starts = grid.sections.map((s, i) => (i === 0 ? 0 : snap(s.start_s)));
+  return grid.sections.map((s, i) => ({ label: s.label, start_s: starts[i]!, end_s: starts[i + 1] ?? durationS }));
+}
+
 export function planSong(grid: BeatGrid, durationS: number, o: { maxS: number; barsPerShot?: (section: number) => BarsPerShot }): PlannedSection[] {
   const downs = grid.downbeats_s.filter((t) => t > EPS && t < durationS - EPS);
   const firstBar = grid.downbeats_s[0]!;
@@ -156,12 +188,10 @@ export function planSong(grid: BeatGrid, durationS: number, o: { maxS: number; b
   for (const t of downs) starts.push({ t, bar: grid.downbeats_s.indexOf(t) + 1 });
   const gaps = grid.downbeats_s.slice(1).map((t, k) => t - grid.downbeats_s[k]!).sort((a, b) => a - b);
   const typicalBar = gaps.length > 0 ? gaps[Math.floor(gaps.length / 2)]! : (60 / grid.bpm) * 4;
-  const snap = (t: number): number => starts.reduce((best, s) => (Math.abs(s.t - t) < Math.abs(best - t) ? s.t : best), 0);
-
-  const sections = grid.sections.map((s, i) => ({ n: i + 1, label: s.label, start_s: i === 0 ? 0 : snap(s.start_s) }));
+  const sections = snappedSections(grid, durationS).map((s, i) => ({ n: i + 1, ...s }));
   const out: PlannedSection[] = [];
   sections.forEach((s, i) => {
-    const end = i + 1 < sections.length ? sections[i + 1]!.start_s : durationS;
+    const end = s.end_s;
     if (end - s.start_s <= EPS) throw new ProposalError([`section ${s.n} (${s.label}) is shorter than a bar once snapped to the bars; merge it with a neighbour in the song map`]);
     const bars = starts.filter((b) => b.t >= s.start_s - EPS && b.t < end - EPS).map((b, k, all) => ({ bar: b.bar, in_s: b.t, out_s: all[k + 1]?.t ?? end }));
     // A pickup shorter than the clip limit joins the first bar.
@@ -191,12 +221,15 @@ export function planSong(grid: BeatGrid, durationS: number, o: { maxS: number; b
       // One bar longer than a clip: cut it on its beats, else evenly.
       const bar = group[0]!;
       const inner = (grid.beats_s ?? []).filter((t) => t > bar.in_s + EPS && t < bar.out_s - EPS);
-      // Greedy on beats: the furthest beat that keeps each piece within the limit.
+      // As even as the limit allows: each cut at the beat nearest an even split (no sliver pieces), else at the split.
       const cuts = [bar.in_s];
       let from = bar.in_s;
       while (bar.out_s - from > o.maxS + EPS) {
-        const fit = inner.filter((t) => t > from + EPS && t - from <= o.maxS + EPS).at(-1);
-        from = fit ?? from + Math.min(o.maxS, (bar.out_s - from) / Math.ceil((bar.out_s - from) / o.maxS));
+        const left = bar.out_s - from;
+        const target = from + left / Math.ceil(left / o.maxS);
+        const fit = inner.filter((t) => t > from + EPS && t - from <= o.maxS + EPS && bar.out_s - t > EPS)
+          .reduce<number | undefined>((best, t) => (best === undefined || Math.abs(t - target) < Math.abs(best - target) ? t : best), undefined);
+        from = fit ?? target;
         cuts.push(from);
       }
       cuts.push(bar.out_s);
@@ -296,7 +329,7 @@ export function applySongBreakdown(project: AkukoProject, grid: BeatGrid, input:
   if (alreadyBrokenDown(project)) {
     return { project: structuredClone(project), skipped: true, reason: 'this project already has a breakdown; nothing was created', created: none, lint: lintSong(project, grid) };
   }
-  if (project.stages.breakdown.state === 'locked') throw new ProposalError(['the breakdown stage is locked: intake must be approved first']);
+  if (project.stages.breakdown.state === 'locked' || project.stages.intake.state !== 'approved') throw new ProposalError(['the breakdown stage is locked: intake must be approved first']);
   const parsed = SongProposalSchema.safeParse(input ?? {});
   if (!parsed.success) throw new ProposalError(parsed.error.issues.map((i) => `${i.path.join('.') || 'proposal'}: ${i.message}`));
   const prop = parsed.data;
@@ -423,8 +456,13 @@ export function lintSong(p: AkukoProject, grid: BeatGrid): LintIssue[] {
     if (s.film.out_s - s.film.in_s > max + EPS && !issues.some((i) => i.shot === s.id && i.rule === 'duration-too-long')) {
       issues.push({ severity: 'error', rule: 'duration-too-long', shot: s.id, message: `${s.id} runs ${(s.film.out_s - s.film.in_s).toFixed(2)} s; a clip is at most ${max} s.` });
     }
+    const len = s.film.out_s - s.film.in_s;
+    if (len < 60 / grid.bpm - EPS) {
+      issues.push({ severity: 'warning', rule: 'duration-short', shot: s.id, message: `${s.id} runs ${len.toFixed(2)} s, less than one beat (${(60 / grid.bpm).toFixed(2)} s): too short to read on screen; merge it with a neighbour.` });
+    }
+    // A piece of one long bar starts on a beat, or anywhere when the grid has no beats (an even split).
     const piece = /[A-Z]$/.test(s.id);
-    if (!on(s.film.in_s, marks) && !(piece && on(s.film.in_s, beats))) {
+    if (!on(s.film.in_s, marks) && !(piece && (beats.length === 0 || on(s.film.in_s, beats)))) {
       issues.push({ severity: 'warning', rule: 'off-bar', shot: s.id, message: `${s.id} starts at ${s.film.in_s} s, not on a bar start: the cut will not land on the beat.` });
     }
   }

@@ -115,6 +115,8 @@ describe('song map and lyrics', () => {
     assert.equal(parseClock('01:04.40'), 64.4);
     assert.equal(parseClock('1:00:00.5'), 3600.5);
     assert.equal(parseClock('eleven'), undefined);
+    assert.equal(parseClock('0:75'), undefined, 'seconds past 59 are not a time');
+    assert.equal(parseClock('1:75:00'), undefined, 'nor minutes past 59 after an hour');
   });
 
   it('a song map: each section runs to the next, the first from 0, the last to the end', () => {
@@ -143,6 +145,16 @@ describe('song map and lyrics', () => {
     assert.deepEqual(repeat.map((l) => [l.text, l.in_s, l.out_s]), [['again', 1, 2], ['again', 4, 6]]);
     assert.throws(() => parseLyrics('no time here', { durationS: 6 }), /has no time/);
     assert.equal(isLyricLine({ id: 'L01' }), false, 'a dialogue line is not a lyric line');
+    assert.throws(() => parseLyrics('[0:75]too late', { durationS: 90 }), /not m:ss\.xx/);
+  });
+
+  it('LRC [offset:] moves every stamp, and word stamps inside a line are dropped', () => {
+    const shifted = parseLyrics('[ti:Song]\n[offset:500]\n[00:01.00]first\n[00:03.50]second\n', { durationS: 6 });
+    assert.deepEqual(shifted.map((l) => [l.text, l.in_s, l.out_s]), [['first', 0.5, 3], ['second', 3, 6]]);
+    const later = parseLyrics('[offset:-250]\n[00:01.00]first', { durationS: 6 });
+    assert.equal(later[0]!.in_s, 1.25);
+    const words = parseLyrics('[00:12.00]<00:12.00>Hold <00:12.30>on <00:12.90>tight', { durationS: 20 });
+    assert.equal(words[0]!.text, 'Hold on tight');
   });
 });
 

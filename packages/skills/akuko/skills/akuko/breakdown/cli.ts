@@ -35,7 +35,7 @@
 import { existsSync } from 'node:fs';
 import { mkdir, readFile } from 'node:fs/promises';
 import { basename, dirname, join, resolve } from 'node:path';
-import { pathToFileURL } from 'node:url';
+import { fileURLToPath, pathToFileURL } from 'node:url';
 import { detectHostRecord } from '../setup/host-record.ts';
 import { createLocalHost, writeFileAtomic } from '../hosts/local.ts';
 import { applyBreakdown, ProposalError, tagScriptCopy, taggedPathFor, withTaggedCopy } from './apply.ts';
@@ -43,8 +43,8 @@ import { completeIntake, createProject, SCREENPLAY_PATH, SOURCE_PATH, type Intak
 import { formatIssues, hasErrors, isImported, lintShots, lintSheetIdsInScript, lintTags } from './lint.ts';
 import { cardResolver, clipResolver, describeMaster, formatSummary, importSheet, ImportError, loadCsvTable, loadSheet, projectUri, resolveMapping, type MappingOverride } from './import/index.ts';
 import { FpsSchema, type AkukoProject } from '../schema/akuko-project.ts';
-import { fromBeatDetect, gridFromTempo, parseBeatGrid, parseLyrics, parseSongMap, readBeatGrid, runBeatDetect, serializeBeatGrid, writeBeatGrid, type BeatGrid } from '../audio/beat-grid.ts';
-import { applySongBreakdown, completeSongIntake, formatPlan, isSongProject, lintSong, planFor, SONG_PROFILE, SongProposalSchema } from './song.ts';
+import { BEAT_GRID_URI, fromBeatDetect, gridFromTempo, parseBeatGrid, parseLyrics, parseSongMap, readBeatGrid, runBeatDetect, writeBeatGrid, type BeatGrid } from '../audio/beat-grid.ts';
+import { applySongBreakdown, completeSongIntake, formatPlan, gridFileProblem, isSongProject, lintSong, planFor, snappedSections, SongProposalSchema } from './song.ts';
 
 export interface CliResult { code: number; out: string }
 
@@ -80,9 +80,14 @@ export async function run(argv: string[], now: () => Date = () => new Date()): P
     const sections = mapFile !== undefined ? parseSongMap(await readFile(mapFile, 'utf8'), master.duration_s) : undefined;
     const gridFile = str(opt.get('grid'));
     const bpm = str(opt.get('bpm'));
+    // A grid already stored (perhaps corrected by hand) is kept unless the person asks for a new one.
+    const stored = gridFile === undefined && bpm === undefined && !opt.has('redetect') ? await readBeatGrid(dir, master.duration_s) : undefined;
     let grid: BeatGrid;
     let how: string;
-    if (gridFile !== undefined) {
+    if (stored !== undefined) {
+      grid = sections ? parseBeatGrid({ ...stored, sections }, master.duration_s) : stored;
+      how = `kept from ${BEAT_GRID_URI} (--redetect, --bpm or --grid to replace it)`;
+    } else if (gridFile !== undefined) {
       const g = parseBeatGrid(JSON.parse(await readFile(gridFile, 'utf8')), master.duration_s);
       grid = sections ? parseBeatGrid({ ...g, sections }, master.duration_s) : g;
       how = `from ${gridFile}`;
@@ -98,11 +103,10 @@ export async function run(argv: string[], now: () => Date = () => new Date()): P
       grid = fromBeatDetect(r.analysis, { durationS: master.duration_s, ...(sections && { sections }) });
       how = 'by studio-beat-detect (librosa)';
     }
-    const lyrics = parseLyrics(await readFile(lyricsFile, 'utf8'), { durationS: master.duration_s, sections: grid.sections });
+    // Lines end at the sections as the cut snaps them, so none crosses a scene.
+    const lyrics = parseLyrics(await readFile(lyricsFile, 'utf8'), { durationS: master.duration_s, sections: snappedSections(grid, master.duration_s) });
     // The stored grid is only replaced once the whole intake is known to be good.
-    const before = await readBeatGrid(dir).catch(() => undefined);
-    const gridChanged = before !== undefined && serializeBeatGrid(before) !== serializeBeatGrid(grid);
-    const next = completeSongIntake(project, { master, grid, lyrics, lyricsUri: projectUri(dir, lyricsFile), gridChanged, now });
+    const next = completeSongIntake(project, { master, grid, lyrics, lyricsUri: projectUri(dir, lyricsFile), now });
     const changed = await writeBeatGrid(dir, grid);
     await host.writeState(next);
     const bars = grid.downbeats_s.length;
@@ -117,6 +121,9 @@ export async function run(argv: string[], now: () => Date = () => new Date()): P
     if (cmd === 'tag') return { code: 0, out: 'Nothing to tag: a music video\'s shots are placed by time on the master, not by script paragraphs.' };
     const grid = await readBeatGrid(dir, project.audio.master?.duration_s);
     if (!grid) return { code: 1, out: 'akuko: this music video has no beat grid yet; run intake --route song first.' };
+    // The grid the cut uses must be the one a person reviewed at intake.
+    const problem = gridFileProblem(project, await readFile(path(BEAT_GRID_URI), 'utf8'));
+    if (problem) return { code: 1, out: `akuko: ${problem}. Nothing written.` };
     if (cmd === 'lint') {
       const issues = lintSong(project, grid);
       return { code: hasErrors(issues) ? 1 : 0, out: formatIssues(issues) };
@@ -145,6 +152,10 @@ export async function run(argv: string[], now: () => Date = () => new Date()): P
       if (!title) return { code: 2, out: 'akuko: --title is required.' };
       if (existsSync(host.projectFile)) return { code: 1, out: `akuko: ${host.projectFile} already exists; not overwriting it.` };
       const runtime = str(opt.get('runtime'));
+      const profile = str(opt.get('profile'));
+      if (profile !== undefined && (!/^[a-z0-9-]+$/.test(profile) || !existsSync(fileURLToPath(new URL(`../profiles/${profile}/profile.json`, import.meta.url))))) {
+        return { code: 2, out: `akuko: there is no "${profile}" profile (profiles/<name>/profile.json); use film or music-video.` };
+      }
       const p = createProject({
         title,
         now,
@@ -277,7 +288,8 @@ Wrote ${host.projectFile}. Every unit is waiting for review; nothing is approved
     return { code: 2, out: 'akuko: command must be new, intake, import, plan, apply, tag or lint.' };
   } catch (err) {
     if (err instanceof ProposalError) return { code: 1, out: err.message };
-    return { code: 1, out: `akuko: ${err instanceof Error ? err.message : String(err)}` };
+    const msg = err instanceof Error ? err.message : String(err);
+    return { code: 1, out: msg.startsWith('akuko: ') ? msg : `akuko: ${msg}` };
   }
 }
 

@@ -7,8 +7,7 @@ description: |
   motion, sound, assembly and export. Works in Claude artifacts (claude.ai),
   Claude Code, and the Ikenga desktop app, detecting the host at the start of
   every action. Nothing is approved except by a person, and nothing paid runs
-  without an estimate, a budget cap and an explicit OK. A music video for a
-  finished song uses the same stages, cut on the song's bars.
+  without an estimate, a budget cap and an explicit OK.
 
   TRIGGER when the user wants to turn a story or script into a film, storyboard
   or animatic, or a song into a music video; mentions an `akuko.json` project; or runs any akuko action:
