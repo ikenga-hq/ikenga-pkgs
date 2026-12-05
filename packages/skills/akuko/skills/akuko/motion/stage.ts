@@ -22,7 +22,8 @@
  */
 
 import { STAGES, removedAt, type AkukoProject, type Asset, type AudioLine, type Shot, type StageState } from '../schema/akuko-project.ts';
-import { wantsClip } from './treatment.ts';
+import { parseFps } from '../handoff/timecode.ts';
+import { isTypography, localTreatmentOf, wantsClip } from './treatment.ts';
 
 export const MOTION_STAGE = 'motion' as const;
 /** Tag on every planned clip asset. */
@@ -69,7 +70,33 @@ export function isIdleMotionUnit(p: AkukoProject, a: Asset): boolean {
   if (kind === undefined) return false;
   const shot = shotById(p, a.owner);
   if (!shot) return true;
-  return kind === 'clip' ? !wantsClip(shot) : !wantsLipsync(p, shot);
+  if (kind === 'clip') return !wantsClip(shot) && !isLocalUnit(a, shot);
+  return !wantsLipsync(p, shot);
+}
+
+/** The tag on a clip made on this machine (`motion/local.ts`). */
+export const LOCAL_TAG = 'local-treatment';
+
+/** A clip made here for a shot that is still a lyric-card or visualizer shot: a real unit of the stage, reviewed and counted. */
+export const isLocalUnit = (a: Asset, shot: Shot): boolean => a.tags.includes(LOCAL_TAG) && localTreatmentOf(shot) !== undefined;
+
+const LYRIC = /^lyric-\d+$/;
+
+/** Does a live shot ask for a locally made clip that nobody has made yet: a visualizer, or a lyric-card with a line inside it. */
+export function wantsLocalClip(p: AkukoProject, shot: Shot): boolean {
+  const t = localTreatmentOf(shot);
+  if (t === undefined || shot.film === undefined) return false;
+  // The same frame rule as `planLocal`: the shot needs at least one whole frame, and a line must cover at least one of its frames.
+  const fps = parseFps(p.project.fps ?? undefined);
+  const fr = (s: number): number => Math.floor(s * (fps.den / fps.num) + 0.5 + 1e-9);
+  const inF = fr(shot.film.in_s);
+  const slot = fr(shot.film.out_s) - inF;
+  if (slot < 1) return false;
+  if (t === 'visualizer') return true;
+  return (p.audio.lines ?? []).some((l) => {
+    if (!LYRIC.test(l.id) || (l.text ?? '').trim() === '' || !(l.film_out_s > shot.film!.in_s && l.film_in_s < shot.film!.out_s)) return false;
+    return Math.min(slot, fr(l.film_out_s) - inF) - Math.max(0, fr(l.film_in_s) - inF) >= 1;
+  });
 }
 
 /** A shot's part: its own, else its scene's. */
@@ -114,7 +141,7 @@ export function motionRollup(p: AkukoProject): MotionRollup {
   const unplanned: string[] = [];
   for (const s of p.shots) {
     if (removedAt(p, s) !== undefined) continue;
-    if (wantsClip(s) && !ids.has(`${s.id}_clip`)) unplanned.push(`${s.id}_clip`);
+    if ((wantsClip(s) || wantsLocalClip(p, s)) && !ids.has(`${s.id}_clip`)) unplanned.push(`${s.id}_clip`);
     if (wantsLipsync(p, s) && !ids.has(`${s.id}_lipsync`)) unplanned.push(`${s.id}_lipsync`);
   }
   return { active, idle, unplanned };
@@ -196,7 +223,7 @@ export function partOpenness(p: AkukoProject, part: string): PartOpenness {
   const keyframes = shots.filter((s) => { const k = keyframeOf(p, s.id); return k === undefined || !approvedWithFile(k); }).map((s) => s.id);
   const entries = new Map([...p.bible.characters, ...p.bible.locations, ...p.bible.styles].map((e) => [e.id, e]));
   const named: string[] = [];
-  const styleIds = p.bible.styles.filter((e) => removedAt(p, e) === undefined).map((e) => e.id);
+  const styleIds = p.bible.styles.filter((e) => removedAt(p, e) === undefined && !isTypography(e)).map((e) => e.id);
   for (const s of shots) {
     const ids = [...(s.refs ?? []), ...(s.lighting ? [s.lighting] : [])];
     // A shot whose `refs[]` names no style is generated against the film's look: every style entry. This mirrors

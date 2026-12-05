@@ -48,6 +48,22 @@ A shot's `treatment` decides its motion (`../motion/treatment.ts`, defined once)
 
 **Moves are free.** For `still-move` shots, `moves --project <folder>` lists the camera move parsed from each `motion_note` ("Slow push-in" 1.00 to 1.08, "Slow pull-back" 1.08 to 1.00, "Lateral drift" 40 px at scale 1.06, "Hold" none; anything else is no move, with a warning). `moves --apply` writes them, only onto shots with no `move` yet, and never replaces one. No approval is needed: the person reviews the moves in the editor. Left, right, up and down in a note are the direction the picture drifts in the frame (the schema's sign: negative x is left, negative y is up); a focus pull is not a move; a `still-move` shot with no note gets a warning and no move. Tell the person about every warning.
 
+## Lyric videos and visualizers: made here, at no provider spend
+
+In a `music-video` project a shot whose kind is `lyric-card` or `visualizer` (its `intent`; set in the breakdown proposal) is **not** sent to a video model. It is rendered on this machine with HyperFrames from its approved key frame (`../motion/local.ts`, blocks `lyric-card` and `visualizer`), costs nothing, and writes no ledger entry. `treatmentOf` counts it as `still`, so `plan`, `step` and the estimate leave it alone. A shot with a `treatment` of its own (a person's word, `treat`) is not one: `treat --as still` opts a shot out, `--as video` makes it paid.
+
+```
+node --experimental-strip-types ../motion/cli.ts local --project <folder> --dry-run     # what would be made, and what each waits for
+node --experimental-strip-types ../motion/cli.ts local --project <folder> [--shot a,b] [--hf <hyperframes.mjs>] [--browser <chrome>]
+node --experimental-strip-types ../motion/cli.ts typography --project <folder>           # add the type style entry, show it
+```
+
+- **Lyric video.** Each lyric line (`lyric-<n>`) that overlaps a lyric-card shot becomes a card over the key frame, with the shot's move. A card is on screen from its line's in time to its out time, both on the master's frames (`round(seconds x fps)`, the grid the export uses), so every card is within one frame of its line. A line that runs past a shot's end is clipped there and carries on in the next shot.
+- **Visualizer.** The key frame pulses on the beat grid (`audio/beat-grid.json`, read with `readBeatGrid`): each beat scales and glows it, a downbeat harder, and it sways out and back once over the shot. Every beat starts and ends at rest, so the loop's state at its end is its state at its start. The file runs one frame past the loop, so **its last frame is its first**. It needs the grid; without one it waits and says so. It loops a still: a short clip as the base is not made yet.
+- **Output.** `<shot>_clip` (kind `clip`, provider `hyperframes`, stage `motion`, tags `local-treatment`, `treatment:<kind>`, `render:<key>`), at `pending-review`: **only a person approves it**. The rough cut and the Resolve export place an approved one like any clip; an unapproved one shows its key frame. A clip that was not made here is never overwritten. A unit is made again only when something it depends on changed (key frame, lines, grid, type style) and it is not approved; an approved one is reported as changed and left for the person to send back.
+- **Typography.** The type style is a bible style entry with role `typography` (`type-style`), added at `pending-review` the first time cards are made. **Final lyric renders wait until a person approves it** (`local` says so; `--draft` renders a quick preview into `motion/drafts/<shot>_draft.mp4` at the draft rate, which is never recorded). Its notes are `key: value` lines (`font`, `weight`, `size`, `color`, `case`, `align`, `position`, `shadow`, `fade`) and can be changed freely; only the vendored fonts are used (Latin, Latin Extended and Vietnamese, so Yoruba and Igbo dot-below letters set properly; `local --dry-run` warns about any other script, which would fall back to a system font). A render shorter than the shot is refused and not recorded. A line clipped at a cut does not fade there; it fades only at its real in and out. It makes no lookbook, and never enters a key frame's prompt. The cards use it as it stands; the person approves it on the board.
+- **Rendering needs HyperFrames and a Chrome** (`/akuko setup`, `HYPERFRAMES_BROWSER_PATH` on Windows). It cannot run on claude.ai (host A); the plan, the cards' times and the beat tweens are still shown there by `local --dry-run`.
+
 ## The technique
 
 One clip per shot, made one shot at a time. The start frame is the shot's **approved key frame**; the prompt is the shot's own written action, camera and camera move. Nothing is invented: a shot with no written action gets only small natural movement. A shot with no duration is refused (set one on the shot).
@@ -56,7 +72,7 @@ One clip per shot, made one shot at a time. The start frame is the shot's **appr
 
 The unit is one planned asset per shot (`sc1_sh1_clip`, kind `clip`), owned by the shot. The shot and its key frame are never touched. A person approves a clip on the board (a decision, folded); folding is the only thing that writes `approved`. See `../lib/state.md` §5.
 
-The stage state is one roll-up shared with lip-sync (`../motion/stage.ts` `refreshMotionStage`): it counts the clips of video shots, the lip-syncs still asked for and their line cuts, and the units a shot asks for that are not planned yet. A clip whose shot is no longer a video shot is **idle**: kept, shown as idle, never counted, never made. When nothing is left to make (even when no shot is a video shot at all) the stage is `in-review`.
+The stage state is one roll-up shared with lip-sync (`../motion/stage.ts` `refreshMotionStage`): it counts the clips of video shots, the lip-syncs still asked for and their line cuts, and the units a shot asks for that are not planned yet. A clip made here (a lyric card or visualizer) is an active unit: it holds the stage open until approved. A clip whose shot is no longer a video shot is **idle**: kept, shown as idle, never counted, never made. When nothing is left to make (even when no shot is a video shot at all) the stage is `in-review`.
 
 ## Piloting one part first (`--part`)
 

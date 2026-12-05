@@ -30,6 +30,11 @@
  *   moves   [--apply]         list the camera moves parsed from each still-move shot's motion note; --apply writes them
  *                             (only onto shots with no move yet). Free, no approval: the person reviews them in Resolve
  *   sync                      repair and refresh the stage state, after decisions were folded
+ *   local   [--shot a,b] [--hf <hyperframes.mjs>] [--browser <chrome>] [--draft] [--dry-run]
+ *                             make the lyric-card and visualizer shots on this machine with HyperFrames, from their
+ *                             approved key frames: free, no provider, no ledger entry. Each becomes `<shot>_clip` at
+ *                             pending-review. --dry-run only lists what would be made and what each waits for
+ *   typography                add the typography entry (`type-style`, pending-review) if the project has none, and show the style
  *
  *   --part P7  (plan, status, step) work on one part of the film only. It is allowed once that part's own key frames
  *              and the bible entries they use are approved, before the rest of the film's are (WP-32). It is
@@ -65,6 +70,8 @@ import { applyMoves, planMoves } from './moves.ts';
 import { treatShots } from './treat.ts';
 import { candidateFlags, isUntieredImport, wantsClip, wantsMove } from './treatment.ts';
 import { collectClips, finalizeMotion, generateClips, ingestClip, type StepResult } from './run.ts';
+import { describeLocal, ensureTypography, planLocal, runLocal, typeStyleOf, typographyOf } from './local.ts';
+import { readBeatGrid } from '../audio/beat-grid.ts';
 
 export interface CliResult { code: number; out: string }
 
@@ -217,6 +224,46 @@ export async function run(argv: string[], now: () => Date = () => new Date()): P
       return { code: 0, out: [...lines, applied.length ? `Recorded moves on ${applied.length} shot${applied.length === 1 ? '' : 's'}.` : 'No move was written.'].join(NL) };
     }
 
+    if (cmd === 'typography') {
+      const before = await host.readState();
+      const r = ensureTypography(before, clock());
+      if (r.created) await host.writeState(r.project);
+      const { style, issues } = typeStyleOf(typographyOf(r.project));
+      return {
+        code: 0,
+        out: [
+          r.created ? 'Added the typography entry "type-style" at pending-review (free).' : 'The project already has its typography entry.',
+          `Status: ${typographyOf(r.project)?.status}. Only a person approves it; change its notes first (font, weight, size, color, case, align, position, shadow, fade).`,
+          `Style now: ${JSON.stringify(style)}`,
+          ...issues.map((i) => `Note: ${i}.`),
+        ].join(NL),
+      };
+    }
+    if (cmd === 'local') {
+      const proj = await host.readState();
+      const grid = await readBeatGrid(dir, proj.audio.master?.duration_s);
+      const only = str(opt.get('shot'))?.split(',').map((x) => x.trim()).filter(Boolean);
+      if (opt.get('dry-run') === true) {
+        const plan = planLocal(proj, { ...(grid ? { grid } : {}), ...(only ? { only } : {}) });
+        return { code: 0, out: [...describeLocal(plan, proj), ...plan.issues.map((i) => `Note: ${i}.`), 'Nothing was made (--dry-run). Everything here costs nothing: it runs on this machine.'].join(NL) };
+      }
+      const bin = str(opt.get('hf')) ?? process.env.AKUKO_HYPERFRAMES_BIN;
+      const browser = str(opt.get('browser'));
+      const r = await runLocal(host, {
+        projectDir: dir, ...(grid ? { grid } : {}), ...(only ? { only } : {}), ...(opt.get('draft') === true ? { draft: true } : {}),
+        engine: { ...(bin ? { bin } : {}), ...(browser ? { browserPath: browser } : {}) }, now: clock,
+      });
+      const out = [
+        r.rendered.length ? `Made ${r.rendered.length}: ${r.rendered.join(', ')}. Each is waiting for the person's review (pending-review); nothing was spent.` : 'Nothing new was made.',
+        ...(r.current.length ? [`Already current (nothing it is made from has changed): ${r.current.join(', ')}.`] : []),
+        ...r.skipped.map((x) => `Skipped ${x.unit}: ${x.why}.`),
+        ...r.sentBack.map((u) => `${u} was sent back, but nothing it is made from has changed, so it was not made again. Change the key frame, the lyric lines, the beat grid, the move or the type style first (or say what is wrong with it), then run local again.`),
+        ...r.stale.map((u) => `${u} is approved but its inputs changed since (key frame, lines, grid or type style); it was left as it is. Send it back to have it made again.`),
+        ...r.notes,
+      ];
+      return { code: 0, out: out.join(NL) };
+    }
+
     // Commands below talk to providers, always through the gate.
     const level = (await host.detect()).level;
     // Host A (R-11): --key-source pasted-this-chat and --phase reserve|send|release (lib/spend.md §Host A).
@@ -295,7 +342,7 @@ export async function run(argv: string[], now: () => Date = () => new Date()): P
       return { code: 0, out: [`Recorded ${r.asset}; it is waiting for the person's review.`, ...r.warnings, ...r.notes].join(NL) };
     }
 
-    return { code: 2, out: 'akuko: command must be plan, status, parts, treat, moves, step, ingest, collect or sync.' };
+    return { code: 2, out: 'akuko: command must be plan, status, parts, treat, moves, local, typography, step, ingest, collect or sync.' };
   } catch (err) {
     if (err instanceof MotionError) return { code: 1, out: err.message };
     return { code: 1, out: `akuko: ${err instanceof Error ? err.message : String(err)}` };

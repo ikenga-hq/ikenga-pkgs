@@ -23,6 +23,7 @@
 import { createHash } from 'node:crypto';
 import { STAGES, removedAt, type AkukoProject, type Asset, type AssetKind, type BibleEntry } from '../schema/akuko-project.ts';
 import { jobTag } from '../providers/outputs.ts';
+import { isTypography } from '../motion/treatment.ts';
 import type { Job, JobItem, JobRef } from '../providers/contract.ts';
 import { BIBLE_ROLES, promptFor, type BibleRole, type PromptContext } from './prompts.ts';
 
@@ -61,7 +62,7 @@ const SUPPORTING = /^supporting/i;
 /** The images a bible entry gets (see profiles/film/templates/character.md). */
 export function rolesFor(kind: EntryKind, entry: BibleEntry): BibleRole[] {
   if (kind === 'location') return ['plate'];
-  if (kind === 'style') return ['lookbook'];
+  if (kind === 'style') return isTypography(entry) ? [] : ['lookbook']; // the type style is words and numbers, not a picture
   const r = (entry.role ?? '').trim();
   if (BACKGROUND.test(r)) return [];
   if (SUPPORTING.test(r)) return ['portrait'];
@@ -100,7 +101,7 @@ export function assertOpen(p: AkukoProject): void {
     }
   }
   // An entry whose row left the shot list takes no review, so it never holds the stage back.
-  const open = bibleEntries(p).filter((e) => e.entry.status !== 'approved' && removedAt(p, e.entry) === undefined);
+  const open = bibleEntries(p).filter((e) => e.entry.status !== 'approved' && removedAt(p, e.entry) === undefined && !isTypography(e.entry));
   if (open.length > 0) {
     throw new BibleError(`These checklist entries are not approved yet: ${open.map((e) => e.entry.id).join(', ')}. The bible starts from approved entries.`);
   }
@@ -230,8 +231,9 @@ export function styleText(s: BibleEntry): string {
  * belong to key frames), otherwise every style entry.
  */
 export function filmLook(p: AkukoProject): string {
-  const house = p.bible.styles.filter((s) => s.id === HOUSE_STYLE_ID);
-  return (house.length > 0 ? house : p.bible.styles).map(styleText).join(' | ');
+  const looks = p.bible.styles.filter((s) => !isTypography(s));
+  const house = looks.filter((s) => s.id === HOUSE_STYLE_ID);
+  return (house.length > 0 ? house : looks).map(styleText).join(' | ');
 }
 
 /** Split a comma list of things to avoid, drop blanks and repeats (case-insensitive), keep the first spelling and order. */
@@ -252,7 +254,7 @@ export function mergeNegative(...parts: (string | undefined)[]): string {
 
 /** The film-wide negative: every style entry's "Negative prompt:" note (the house style's, on an imported sheet). */
 export function projectNegative(p: AkukoProject): string {
-  return mergeNegative(...p.bible.styles.flatMap((s) => s.notes.filter((n) => NEGATIVE_NOTE.test(n)).map((n) => n.replace(NEGATIVE_NOTE, ''))));
+  return mergeNegative(...p.bible.styles.filter((s) => !isTypography(s)).flatMap((s) => s.notes.filter((n) => NEGATIVE_NOTE.test(n)).map((n) => n.replace(NEGATIVE_NOTE, ''))));
 }
 
 /** How a lookbook is labelled wherever it is attached: it carries light and colour, never its content. */
