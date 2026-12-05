@@ -48,6 +48,33 @@ The cuts are code; your judgement is the **look of each section and shot**, as J
 
 A section's fields are the default for its shots; a shot's own fields win. Shot ids come from `plan` (run it first, with the proposal's `bars_per_shot`, and use the ids it prints). Unknown ids, names and fields are refused. Example: `../../fixtures/music-video-synthetic/proposal.json`.
 
+## Lyric videos and visualizers
+
+Two shot kinds are rendered on this machine with HyperFrames, at no provider spend (`actions/motion.md` §Lyric videos and visualizers):
+
+- `lyric-card`: the lyric lines that overlap the shot, typeset over its approved key frame (with its move), each card on screen from its line's in time to its out time.
+- `visualizer`: its key frame pulsing on the beat grid and swaying once, as a loop (its last frame is its first).
+
+Set the kind in the proposal (`"kind": "lyric-card"` on a section or a shot). A whole lyric video is every section set to `lyric-card`; a visualizer is one or more sections set to `visualizer`. The key frames still go through the bible and key-frame stages and the person's review; the clips are made by `motion/cli.ts local` and reviewed like any clip.
+
+### Typography (bible entry)
+
+The lyric cards' type style is a bible **style** entry with role `typography` and id `type-style`. It is not a locked design: it is added at `pending-review` with a starting style, the person edits its notes and approves it on the board, and a later change makes the cards stale (an approved clip is left alone and reported). It makes no image and is never part of a key frame's prompt.
+
+```
+font: Inter            # Inter | Newsreader | JetBrains Mono (the vendored fonts)
+weight: 700            # snapped to a weight that family ships
+size: 72               # px on a 1920 x 1080 frame, 24 to 200
+color: #f5efe6         # #rrggbb
+case: none             # none | upper | lower
+align: center          # left | center | right
+position: lower        # lower | center | upper (inside the 80% title-safe box)
+shadow: yes            # yes | no
+fade: 0.12             # s to arrive and to leave, 0 to 1
+```
+
+Any other note on the entry is the person's and is kept as written. A note that cannot be read is named and the default is used for it.
+
 ## Deliveries
 
 A **16:9 master** (the rough cut and the Resolve handoff, on the master audio) and a **9:16 reframe**, planned only: a full-height 9:16 crop is the middle 32% of the 16:9 frame's width. Ask for key frames that keep the subject there, and say so on the sketch board; no 9:16 render is made yet.

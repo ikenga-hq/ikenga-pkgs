@@ -1,0 +1,71 @@
+<!--
+  Visualizer — a key frame that pulses on the beat and sways, and loops: its last frame is its first.
+  Variables:
+    src        string  image path inside the project; empty = the built-in plate
+    duration   number  s the loop takes (a whole number of frames; match the host's data-duration minus one frame)
+    tweens     string  JSON: [{"target": "pulse" | "sway" | "glow", "prop": "scale" | "x" | "opacity",
+                       "from": n, "to": n, "at": s, "dur": s, "ease": "none" | "sine.inOut"}]
+                       Built from the beat grid (motion/local.ts#visualizerTweens). Every beat starts and ends at rest, and the
+                       sway makes one full cycle over the loop, so the state at `duration` equals the state at 0.
+    accent     color   colour of the glow on the beat (default #d9a441)
+  Motion: three layers, each only tweens, so state is a pure function of time. `pulse` scales the picture on
+  each beat, `sway` drifts it sideways once over the loop, `glow` flashes the accent colour on the beat. The
+  layers are separate elements so no two tweens ever fight over one property.
+  Host: <div id="visualizer" data-composition-id="visualizer" data-composition-src="compositions/visualizer.html" ...>
+-->
+<template>
+  <style>
+    #root { position: absolute; inset: 0; overflow: hidden; background: #070605; }
+    .vz-sway { position: absolute; inset: -80px; }
+    .vz-pulse { position: absolute; inset: 0; transform-origin: 50% 50%; }
+    .vz-plate { position: absolute; inset: 0; background: linear-gradient(180deg, #1d1a24 0%, #3b2a2a 45%, #14100d 100%); }
+    .vz-image { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; }
+    .vz-glow { position: absolute; inset: 0; opacity: 0; }
+  </style>
+  <div
+    id="root"
+    data-composition-id="visualizer"
+    data-width="1920"
+    data-height="1080"
+    data-composition-variables='[
+      {"id":"src","type":"string","label":"Image (project path)","default":""},
+      {"id":"duration","type":"number","label":"Loop takes (s)","default":4,"min":0.1},
+      {"id":"tweens","type":"string","label":"Tweens (JSON)","default":"[{\"target\":\"pulse\",\"prop\":\"scale\",\"from\":1,\"to\":1.04,\"at\":0,\"dur\":0.2,\"ease\":\"sine.inOut\"},{\"target\":\"pulse\",\"prop\":\"scale\",\"from\":1.04,\"to\":1,\"at\":0.2,\"dur\":0.8,\"ease\":\"sine.inOut\"}]"},
+      {"id":"accent","type":"color","label":"Glow colour","default":"#d9a441"}
+    ]'
+  >
+    <div id="vz-sway" class="vz-sway" data-layout-allow-overflow>
+      <div id="vz-pulse" class="vz-pulse">
+        <div id="vz-plate" class="vz-plate"></div>
+      </div>
+    </div>
+    <div id="vz-glow" class="vz-glow"></div>
+  </div>
+  <script>
+    (() => {
+      const MOTION = {"settle":{"ease":"back.out(1.5)","duration":0.9},"snap":{"ease":"power3.out","duration":0.3},"bloom":{"ease":"sine.inOut","duration":0.2,"scale":1.06}};
+      const v = window.__hyperframes.getVariables();
+      const src = String(v.src ?? "").trim();
+      if (src) {
+        const img = document.createElement("img");
+        img.id = "vz-image";
+        img.className = "vz-image";
+        img.alt = "";
+        img.src = src;
+        document.getElementById("vz-pulse").appendChild(img);
+      }
+      document.getElementById("vz-glow").style.background = `radial-gradient(ellipse at 50% 55%, ${String(v.accent ?? "#d9a441")} 0%, rgba(7, 6, 5, 0) 70%)`;
+      let tweens = [];
+      try { tweens = JSON.parse(String(v.tweens ?? "[]")); } catch (e) { tweens = []; }
+      const TARGETS = ["pulse", "sway", "glow"];
+      const EASES = ["none", "sine.inOut"];
+      const tl = gsap.timeline({ paused: true });
+      (Array.isArray(tweens) ? tweens : []).forEach((t) => {
+        if (!t || !TARGETS.includes(t.target) || !EASES.includes(t.ease) || !(Number(t.dur) > 0)) return;
+        tl.fromTo(`#vz-${t.target}`, { [t.prop]: Number(t.from) }, { [t.prop]: Number(t.to), duration: Number(t.dur), ease: t.ease, immediateRender: false }, Number(t.at));
+      });
+      void MOTION;
+      window.__timelines["visualizer"] = tl;
+    })();
+  </script>
+</template>

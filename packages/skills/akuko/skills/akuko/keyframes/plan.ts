@@ -29,6 +29,7 @@ import { jobTag } from '../providers/outputs.ts';
 import type { Job, JobItem, JobRef, JobStep } from '../providers/contract.ts';
 import { BibleError, LOOKBOOK_NOTE, MAX_REFS, bibleAssets, mergeNegative, projectNegative, requestedChanges, roleOf, type BibleRole } from '../bible/plan.ts';
 import { removedAt } from '../decisions/fold.ts';
+import { isTypography } from '../motion/treatment.ts';
 import { identityPrompt, keyframePrompt, restylePrompt, type KeyframeContext } from './prompts.ts';
 
 export { MAX_REFS };
@@ -113,7 +114,7 @@ function entriesOf(p: AkukoProject, shot: Shot): EntryAt[] {
   const all: EntryAt[] = [
     ...p.bible.characters.map((entry) => ({ kind: 'character' as const, entry })),
     ...p.bible.locations.map((entry) => ({ kind: 'location' as const, entry })),
-    ...p.bible.styles.map((entry) => ({ kind: 'style' as const, entry })),
+    ...p.bible.styles.filter((entry) => !isTypography(entry)).map((entry) => ({ kind: 'style' as const, entry })),
   ];
   const named = all.filter((e) => shot.refs.includes(e.entry.id));
   // A shot that names no style gets the film's look: every style entry.

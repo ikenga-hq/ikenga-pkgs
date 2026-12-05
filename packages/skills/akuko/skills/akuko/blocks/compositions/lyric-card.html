@@ -1,0 +1,134 @@
+<!--
+  LyricCard — typeset lyric lines over a key frame that moves, each line on screen from its own in time to its out time.
+  Variables:
+    src        string  image path inside the project (e.g. "assets/still.png"); empty = the built-in plate
+    fromScale  number  start scale of the key frame's move (default 1.0)
+    toScale    number  end scale (default 1.06)
+    x, y       number  drift in px over the move (defaults -24, -12)
+    duration   number  s the move takes; match the host's data-duration (default 5)
+    cards      string  JSON: [{"text": "...", "in": s, "out": s}], seconds into the block (the line's own times, on whole frames)
+    font       string  Inter | Newsreader | JetBrains Mono (default Inter)
+    weight     number  a vendored weight of that family (default 700)
+    size       number  px at 1920 x 1080 (default 72)
+    color      color   text colour (default #f5efe6)
+    textCase   string  none | upper | lower (default none)
+    align      string  left | center | right (default center)
+    position   string  lower | center | upper (default lower)
+    shadow     boolean a dark shadow behind the letters (default true)
+    fade       number  s a card takes to arrive and to leave (default 0.12; never more than half its length)
+  Motion: a card arrives on `snap` (opacity and y 12 -> 0) starting at its `in` and leaves on an exit of the
+  same length that accelerates out (power3.in) and ends at its `out`, so a card is on screen for its line and
+  no longer. The key frame moves linearly (`ease: "none"`) on an oversized wrapper, as in KenBurns.
+  Text sits inside the 80% title-safe box (192-1728 px wide, 108-972 px high).
+  Which cards exist is decided once at load from `cards`; nothing is measured from rendered text.
+  Host: <div id="lyric-card" data-composition-id="lyric-card" data-composition-src="compositions/lyric-card.html" ...>
+-->
+<template>
+  <style>
+    @font-face { font-family: "Inter"; font-style: normal; font-weight: 400; font-display: block; src: url("fonts/inter-latin-400-normal.woff2") format("woff2"); }
+    @font-face { font-family: "Inter"; font-style: normal; font-weight: 500; font-display: block; src: url("fonts/inter-latin-500-normal.woff2") format("woff2"); }
+    @font-face { font-family: "Inter"; font-style: normal; font-weight: 600; font-display: block; src: url("fonts/inter-latin-600-normal.woff2") format("woff2"); }
+    @font-face { font-family: "Inter"; font-style: normal; font-weight: 700; font-display: block; src: url("fonts/inter-latin-700-normal.woff2") format("woff2"); }
+    @font-face { font-family: "Newsreader"; font-style: normal; font-weight: 400; font-display: block; src: url("fonts/newsreader-latin-400-normal.woff2") format("woff2"); }
+    @font-face { font-family: "Newsreader"; font-style: normal; font-weight: 600; font-display: block; src: url("fonts/newsreader-latin-600-normal.woff2") format("woff2"); }
+    @font-face { font-family: "Newsreader"; font-style: normal; font-weight: 700; font-display: block; src: url("fonts/newsreader-latin-700-normal.woff2") format("woff2"); }
+    @font-face { font-family: "JetBrains Mono"; font-style: normal; font-weight: 400; font-display: block; src: url("fonts/jetbrains-mono-latin-400-normal.woff2") format("woff2"); }
+    @font-face { font-family: "JetBrains Mono"; font-style: normal; font-weight: 600; font-display: block; src: url("fonts/jetbrains-mono-latin-600-normal.woff2") format("woff2"); }
+    #root { position: absolute; inset: 0; overflow: hidden; background: #070605; }
+    .lc-move { position: absolute; inset: -60px; transform-origin: 50% 50%; }
+    .lc-plate { position: absolute; inset: 0; background: linear-gradient(180deg, #1d1a24 0%, #3b2a2a 45%, #14100d 100%); }
+    .lc-image { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; }
+    .lc-shade { position: absolute; inset: 0; background: linear-gradient(180deg, rgba(7, 6, 5, 0) 45%, rgba(7, 6, 5, 0.55) 100%); }
+    .lc-box { position: absolute; left: 192px; width: 1536px; height: 864px; top: 108px; display: flex; }
+    .lc-card { position: absolute; left: 0; right: 0; opacity: 0; line-height: 1.18; }
+  </style>
+  <div
+    id="root"
+    data-composition-id="lyric-card"
+    data-width="1920"
+    data-height="1080"
+    data-composition-variables='[
+      {"id":"src","type":"string","label":"Image (project path)","default":""},
+      {"id":"fromScale","type":"number","label":"Start scale","default":1.0,"min":0.5,"max":3,"step":0.01},
+      {"id":"toScale","type":"number","label":"End scale","default":1.06,"min":0.5,"max":3,"step":0.01},
+      {"id":"x","type":"number","label":"Drift x (px)","default":-24},
+      {"id":"y","type":"number","label":"Drift y (px)","default":-12},
+      {"id":"duration","type":"number","label":"Move takes (s)","default":5,"min":0.1},
+      {"id":"cards","type":"string","label":"Cards (JSON: text, in, out in seconds)","default":"[{\"text\":\"First line of the song\",\"in\":0.4,\"out\":2.4},{\"text\":\"Second line of the song\",\"in\":2.6,\"out\":4.6}]"},
+      {"id":"font","type":"string","label":"Font family","default":"Inter"},
+      {"id":"weight","type":"number","label":"Font weight","default":700,"min":400,"max":700,"step":100},
+      {"id":"size","type":"number","label":"Size (px)","default":72,"min":24,"max":200},
+      {"id":"color","type":"color","label":"Text colour","default":"#f5efe6"},
+      {"id":"textCase","type":"string","label":"Case (none, upper, lower)","default":"none"},
+      {"id":"align","type":"string","label":"Align (left, center, right)","default":"center"},
+      {"id":"position","type":"string","label":"Position (lower, center, upper)","default":"lower"},
+      {"id":"shadow","type":"boolean","label":"Shadow","default":true},
+      {"id":"fade","type":"number","label":"Fade (s)","default":0.12,"min":0,"max":1,"step":0.01}
+    ]'
+  >
+    <div id="lc-move" class="lc-move" data-layout-allow-overflow>
+      <div id="lc-plate" class="lc-plate"></div>
+    </div>
+    <div id="lc-shade" class="lc-shade"></div>
+    <div id="lc-box" class="lc-box"></div>
+  </div>
+  <script>
+    (() => {
+      const MOTION = {"settle":{"ease":"back.out(1.5)","duration":0.9},"snap":{"ease":"power3.out","duration":0.3},"bloom":{"ease":"sine.inOut","duration":0.2,"scale":1.06}};
+      const v = window.__hyperframes.getVariables();
+      const src = String(v.src ?? "").trim();
+      if (src) {
+        const img = document.createElement("img");
+        img.id = "lc-image";
+        img.className = "lc-image";
+        img.alt = "";
+        img.src = src;
+        document.getElementById("lc-move").appendChild(img);
+      }
+      const FAMILIES = ["Inter", "Newsreader", "JetBrains Mono"];
+      const family = FAMILIES.includes(String(v.font)) ? String(v.font) : "Inter";
+      const pick = (value, allowed, fallback) => (allowed.includes(String(value)) ? String(value) : fallback);
+      const align = pick(v.align, ["left", "center", "right"], "center");
+      const position = pick(v.position, ["lower", "center", "upper"], "lower");
+      const textCase = pick(v.textCase, ["none", "upper", "lower"], "none");
+      const shadow = String(v.shadow) !== "false";
+      let cards = [];
+      try { cards = JSON.parse(String(v.cards ?? "[]")); } catch (e) { cards = []; }
+      cards = (Array.isArray(cards) ? cards : []).filter((c) => c && Number(c.out) > Number(c.in));
+      const box = document.getElementById("lc-box");
+      cards.forEach((c, i) => {
+        const el = document.createElement("div");
+        el.id = `lc-card-${i + 1}`;
+        el.className = "lc-card";
+        el.textContent = String(c.text ?? "");
+        el.style.fontFamily = `"${family}", sans-serif`;
+        el.style.fontWeight = String(Number(v.weight ?? 700));
+        el.style.fontSize = `${Number(v.size ?? 72)}px`;
+        el.style.color = String(v.color ?? "#f5efe6");
+        el.style.textAlign = align;
+        el.style.textTransform = textCase === "upper" ? "uppercase" : textCase === "lower" ? "lowercase" : "none";
+        if (shadow) el.style.textShadow = "0 2px 18px rgba(7, 6, 5, 0.85)";
+        if (position === "lower") el.style.bottom = "0px";
+        else if (position === "upper") el.style.top = "0px";
+        else { el.style.top = "50%"; el.style.marginTop = `-${Math.round(Number(v.size ?? 72) * 0.6)}px`; }
+        box.appendChild(el);
+      });
+      const duration = Math.max(0.1, Number(v.duration ?? 5));
+      const tl = gsap.timeline({ paused: true });
+      tl.fromTo(
+        "#lc-move",
+        { scale: Number(v.fromScale ?? 1), x: 0, y: 0 },
+        { scale: Number(v.toScale ?? 1.06), x: Number(v.x ?? -24), y: Number(v.y ?? -12), duration, ease: "none" },
+        0,
+      );
+      cards.forEach((c, i) => {
+        const at = Number(c.in);
+        const end = Number(c.out);
+        const f = Math.max(0.01, Math.min(Number(v.fade ?? 0.12), (end - at) / 2));
+        tl.fromTo(`#lc-card-${i + 1}`, { opacity: 0, y: 12 }, { opacity: 1, y: 0, duration: f, ease: MOTION.snap.ease }, at);
+        tl.fromTo(`#lc-card-${i + 1}`, { opacity: 1, y: 0 }, { opacity: 0, y: -8, duration: f, ease: "power3.in", immediateRender: false }, end - f);
+      });
+      window.__timelines["lyric-card"] = tl;
+    })();
+  </script>
+</template>

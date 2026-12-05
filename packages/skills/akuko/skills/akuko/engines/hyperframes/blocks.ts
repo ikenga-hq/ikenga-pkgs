@@ -12,6 +12,8 @@ export const BLOCKS = [
   'chat-bubble',
   'avatar-badge',
   'caption-bar',
+  'lyric-card',
+  'visualizer',
 ] as const;
 
 export type BlockId = (typeof BLOCKS)[number];

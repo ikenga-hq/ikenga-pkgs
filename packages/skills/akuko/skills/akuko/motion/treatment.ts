@@ -15,7 +15,7 @@
  * `setup/estimate.ts` (WP-30) imports `treatmentOf` from here (WP-32); its test still pins the table.
  */
 
-import type { AkukoProject, Shot, ShotTier, ShotTreatment } from '../schema/akuko-project.ts';
+import type { AkukoProject, BibleEntry, Shot, ShotTier, ShotTreatment } from '../schema/akuko-project.ts';
 
 /** The default treatment per tier. A shot with no tier has no default (see `treatmentOf`). */
 export const DEFAULT_TREATMENT: Readonly<Record<ShotTier, ShotTreatment>> = {
@@ -29,11 +29,33 @@ export const DEFAULT_TREATMENT: Readonly<Record<ShotTier, ShotTreatment>> = {
  * One shape for all of them (WP-32), so a caller can never pass a shot without `source` to one helper and with it
  * to another and get two answers.
  */
-export type TreatmentInput = Pick<Shot, 'treatment' | 'tier'> & { source?: { kind?: string } | undefined };
+export type TreatmentInput = Pick<Shot, 'treatment' | 'tier' | 'intent'> & { source?: { kind?: string } | undefined };
 
-/** The treatment a shot gets: its own, else its tier's default, else `undefined` (legacy: a clip per shot). */
+/**
+ * Treatments rendered on this machine with HyperFrames, at no provider spend. They are not values of
+ * `shot.treatment` (that enum is the project schema's): a shot is one of them by its kind, kept in `intent`
+ * (`profiles/music-video/breakdown.md`), unless a person has set a `treatment` of their own.
+ *
+ *   lyric-card   the lyric lines typeset over the approved key frame, with its move, timed to the lines
+ *   visualizer   the approved key frame looping, pulsing on the beat grid
+ */
+export const LOCAL_TREATMENTS = ['lyric-card', 'visualizer'] as const;
+export type LocalTreatment = (typeof LOCAL_TREATMENTS)[number];
+
+/** The local treatment a shot gets, if any. An explicit `treatment` (a person's word) always wins, so `treat --as still` opts out. */
+export function localTreatmentOf(shot: Pick<TreatmentInput, 'treatment' | 'intent'>): LocalTreatment | undefined {
+  if (shot.treatment !== undefined) return undefined;
+  return (LOCAL_TREATMENTS as readonly string[]).includes(shot.intent ?? '') ? (shot.intent as LocalTreatment) : undefined;
+}
+
+/** A bible entry that holds the lyric cards' type style, not a look: no images, and never part of a key frame's prompt. */
+export const TYPOGRAPHY_ROLE = 'typography';
+export const isTypography = (e: Pick<BibleEntry, 'role'>): boolean => (e.role ?? '').trim().toLowerCase() === TYPOGRAPHY_ROLE;
+
+/** The treatment a shot gets: its own, else its tier's default, else `undefined` (legacy: a clip per shot). A local treatment is `still`: nothing paid. */
 export function treatmentOf(shot: TreatmentInput): ShotTreatment | undefined {
   if (shot.treatment !== undefined) return shot.treatment;
+  if (localTreatmentOf(shot) !== undefined) return 'still';
   const byTier = shot.tier === undefined ? undefined : (DEFAULT_TREATMENT as Partial<Record<string, ShotTreatment>>)[shot.tier];
   if (byTier !== undefined) return byTier;
   return shot.source?.kind === 'sheet' ? 'still' : undefined;

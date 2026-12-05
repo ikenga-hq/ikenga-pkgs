@@ -34,7 +34,7 @@ import { jobRan } from '../keyframes/plan.ts';
 import { removedAt } from '../decisions/fold.ts';
 import { MANUAL_PROVIDER_ID } from '../spend/gate.ts';
 import { motionPrompt } from './prompts.ts';
-import { treatmentOf, wantsClip } from './treatment.ts';
+import { localTreatmentOf, treatmentOf, wantsClip } from './treatment.ts';
 import { CLIP_TAG, MOTION_STAGE, partOpenness, partRefusal, partShotIds, partsOf, refreshMotionStage } from './stage.ts';
 
 export { CLIP_TAG, MOTION_STAGE, refreshMotionStage } from './stage.ts';
@@ -220,7 +220,7 @@ export function motionStatus(p: AkukoProject, scope: Scope = {}): StatusRow[] {
     const r = unitReadiness(p, a);
     const t = paidAttempts(p, a.id);
     const sh = shotOf(p, a);
-    const idle = wantsClip(sh) ? undefined : `kept, not a video shot (treatment ${treatmentOf(sh) ?? 'none'}); never made while the shot is not video`;
+    const idle = wantsClip(sh) ? undefined : localTreatmentOf(sh) ? `made on this machine (${localTreatmentOf(sh)}), no provider spend; never a paid clip` : `kept, not a video shot (treatment ${treatmentOf(sh) ?? 'none'}); never made while the shot is not video`;
     return { ...(idle ? { idle } : {}), shot: a.owner ?? '', asset: a.id, status: a.status, state: r.state, waiting: r.waiting, attempts: t.count, spent: t.spent };
   });
 }

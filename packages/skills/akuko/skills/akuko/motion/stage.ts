@@ -22,7 +22,7 @@
  */
 
 import { STAGES, removedAt, type AkukoProject, type Asset, type AudioLine, type Shot, type StageState } from '../schema/akuko-project.ts';
-import { wantsClip } from './treatment.ts';
+import { isTypography, wantsClip } from './treatment.ts';
 
 export const MOTION_STAGE = 'motion' as const;
 /** Tag on every planned clip asset. */
@@ -196,7 +196,7 @@ export function partOpenness(p: AkukoProject, part: string): PartOpenness {
   const keyframes = shots.filter((s) => { const k = keyframeOf(p, s.id); return k === undefined || !approvedWithFile(k); }).map((s) => s.id);
   const entries = new Map([...p.bible.characters, ...p.bible.locations, ...p.bible.styles].map((e) => [e.id, e]));
   const named: string[] = [];
-  const styleIds = p.bible.styles.filter((e) => removedAt(p, e) === undefined).map((e) => e.id);
+  const styleIds = p.bible.styles.filter((e) => removedAt(p, e) === undefined && !isTypography(e)).map((e) => e.id);
   for (const s of shots) {
     const ids = [...(s.refs ?? []), ...(s.lighting ? [s.lighting] : [])];
     // A shot whose `refs[]` names no style is generated against the film's look: every style entry. This mirrors

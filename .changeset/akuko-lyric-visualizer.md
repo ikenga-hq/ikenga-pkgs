@@ -1,0 +1,5 @@
+---
+'@ikenga/skill-akuko': minor
+---
+
+Lyric videos and visualizers for the `music-video` profile, made on your own machine with HyperFrames at no provider spend. A shot whose kind is `lyric-card` or `visualizer` is no longer a paid clip: `motion/cli.ts local` renders it from its approved key frame and records it as the shot's clip at `pending-review`, with no ledger entry. A lyric card shows each lyric line over the key frame and its move, on screen from the line's in time to its out time on the master's frames. A visualizer pulses on the beat grid (downbeats harder) and sways once, as a seamless loop whose last frame is its first. The type style is a reviewable bible entry (role `typography`, added at `pending-review`, never approved by code): it makes no image and stays out of every key-frame prompt. Approved units are placed by `assemble roughcut` and the Resolve export like any clip. New blocks `lyric-card` and `visualizer`; `local --dry-run` lists what would be made and `typography` adds the entry.

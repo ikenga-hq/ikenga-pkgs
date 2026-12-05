@@ -37,7 +37,8 @@
     "performance": "the artist singing the line in frame: a lip-sync candidate",
     "narrative": "the story the video tells",
     "texture": "mood, detail and movement between the lines",
-    "lyric-card": "the words on screen"
+    "lyric-card": "the words on screen: typeset lyric cards over the key frame, rendered locally at no provider spend",
+    "visualizer": "the key frame looping, pulsing on the beat grid, rendered locally at no provider spend"
   },
   "extensions": {
     "breakdown": "profiles/music-video/breakdown.md",

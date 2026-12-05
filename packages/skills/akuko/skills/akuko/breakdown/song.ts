@@ -139,7 +139,7 @@ export function gridFileProblem(p: AkukoProject, text: string): string | undefin
 
 // ── cutting the song into shots ─────────────────────────────────────────
 
-export const SHOT_KINDS = ['performance', 'narrative', 'texture', 'lyric-card'] as const;
+export const SHOT_KINDS = ['performance', 'narrative', 'texture', 'lyric-card', 'visualizer'] as const;
 export type ShotKind = (typeof SHOT_KINDS)[number];
 const BarsPerShotSchema = z.union([z.literal(1), z.literal(2), z.literal(4)]);
 export type BarsPerShot = z.infer<typeof BarsPerShotSchema>;
