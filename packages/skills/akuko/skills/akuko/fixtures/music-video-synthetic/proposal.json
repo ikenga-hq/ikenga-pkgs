@@ -1,0 +1,17 @@
+{
+  "sections": [
+    { "n": 1, "bars_per_shot": 4, "summary": "Slow open on the empty set", "kind": "texture", "location": "Rooftop Set" },
+    { "n": 2, "bars_per_shot": 2, "summary": "The singer, alone", "characters": ["Singer"], "location": "Rooftop Set", "shot_type": "ms" },
+    { "n": 3, "bars_per_shot": 1, "summary": "Fast cuts on every bar", "characters": ["Singer"], "location": "Rooftop Set" },
+    { "n": 4, "bars_per_shot": 4, "kind": "narrative", "location": "Rooftop Set" },
+    { "n": 5, "bars_per_shot": 4, "kind": "texture", "location": "Rooftop Set" }
+  ],
+  "shots": [
+    { "id": "s2_b5", "shot_type": "cu", "camera_move": "push-in", "notes": "First line: close." }
+  ],
+  "checklist": {
+    "characters": [{ "name": "Singer", "role": "Principal", "description": "The performer (synthetic test entry)." }],
+    "locations": [{ "name": "Rooftop Set", "description": "A flat roof at dusk (synthetic test entry)." }],
+    "styles": [{ "name": "Dusk Neon", "description": "Low warm light with cool neon edges (synthetic test entry)." }]
+  }
+}

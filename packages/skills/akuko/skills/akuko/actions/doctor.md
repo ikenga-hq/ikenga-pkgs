@@ -35,6 +35,7 @@ requires_capabilities:
 |---|---|---|
 | Node 22.6+ | **required** (exit 1) | akuko's scripts run TypeScript directly |
 | FFmpeg, HyperFrames, Chrome / Chromium | optional | needed only from the stage that renders; storyboards and prompt packages work without them |
+| python3 + librosa | optional | music videos only: `studio-beat-detect` finds the bars with it. When missing, doctor says so and names both ways on: `pip install librosa`, or a beat grid by hand (`intake --route song --bpm <n>`, or `--grid`). Short films never need it |
 | `HYPERFRAMES_BROWSER_PATH` (Windows) | optional | must point at a working Chrome (R-9). Instructions only; doctor never sets it |
 | Provider keys | info | env var **names** and set / not set (Kling needs both `KLING_ACCESS_KEY` and `KLING_SECRET_KEY`). Never a value. Also lists models marked **price unverified** (never runnable) |
 | Network (`--probe` only) | info | `scripts/doctor.sh --probe` (or `scripts/probe.ts --all`) sends one keyless GET to each paid provider's API host, nothing billed, and says reachable or BLOCKED with the domains to allow. Without `--probe` doctor makes no network call. On claude.ai run it before asking for any key |

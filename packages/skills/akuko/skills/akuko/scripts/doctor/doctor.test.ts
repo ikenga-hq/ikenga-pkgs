@@ -286,7 +286,7 @@ function doctorSh(env: Record<string, string>, projectDir: string) {
 describe('doctor.sh', { skip: bash === null ? 'no bash available' : false }, () => {
   const emptyDir = mkdtempSync(join(tmpdir(), 'akuko-doctor-sh-'));
   after(() => rmSync(emptyDir, { recursive: true, force: true }));
-  const allOptionalMissing = { AKUKO_DOCTOR_HIDE: 'ffmpeg,hyperframes,browser,browser_path', HYPERFRAMES_BROWSER_PATH: '' };
+  const allOptionalMissing = { AKUKO_DOCTOR_HIDE: 'ffmpeg,hyperframes,browser,browser_path,librosa', HYPERFRAMES_BROWSER_PATH: '' };
 
   it('exits 0 when only optional dependencies are missing', () => {
     const r = doctorSh(allOptionalMissing, emptyDir);
@@ -296,6 +296,16 @@ describe('doctor.sh', { skip: bash === null ? 'no bash available' : false }, () 
     assert.match(r.out, /chrome \/ chromium\s+MISSING \(optional\)/);
     assert.doesNotMatch(r.out, /MISSING \(required\)/);
     assert.match(r.out, /summary: all required deps present/);
+  });
+
+  it('reports a missing librosa clearly, as optional, with the install and the hand-written grid (music videos)', () => {
+    const r = doctorSh(allOptionalMissing, emptyDir);
+    assert.equal(r.status, 0, r.out);
+    assert.match(r.out, /optional \(music videos: finding the bars\):\r?\n\s+python3 \+ librosa\s+MISSING \(optional\)/);
+    assert.match(r.out, /librosa is missing, so a music video's beat grid cannot be found automatically/);
+    assert.match(r.out, /pip install librosa/);
+    assert.match(r.out, /--route song \.\.\. --bpm <n>/);
+    assert.match(r.out, /Short films do not need it/);
   });
 
   it('exits non-zero when a required dependency is missing', () => {

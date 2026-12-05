@@ -16,7 +16,8 @@
 # Portable across Linux / macOS / Windows (Git Bash, MSYS).
 #
 # Test hooks (never set these in real use):
-#   AKUKO_DOCTOR_HIDE="ffmpeg,hyperframes"  treat the named tools as not installed
+#   AKUKO_DOCTOR_HIDE="ffmpeg,hyperframes"  treat the named tools as not installed (also: browser,
+#                                           browser_path, librosa)
 #   AKUKO_DOCTOR_MIN_NODE=22.6              minimum Node version (raise it to force a required failure)
 set -u
 
@@ -110,6 +111,25 @@ browser_path_ok() {
   [ -n "${HYPERFRAMES_BROWSER_PATH:-}" ] && [ -f "${HYPERFRAMES_BROWSER_PATH}" ]
 }
 
+# Music videos: studio-beat-detect finds the bars with librosa (python3). Optional: a beat grid can
+# be written by hand (`breakdown/cli.ts intake --route song --bpm <n>` or `--grid <json>`).
+python_cmd() {
+  local py
+  for py in "${AKUKO_PYTHON:-}" python3 python; do
+    [ -n "$py" ] || continue
+    command -v "$py" >/dev/null 2>&1 || continue
+    "$py" -c 'import sys' >/dev/null 2>&1 || continue
+    printf '%s' "$py"; return 0
+  done
+  return 1
+}
+librosa_ok() {
+  hidden librosa && return 1
+  local py
+  py="$(python_cmd)" || return 1
+  "$py" -c 'import librosa' >/dev/null 2>&1
+}
+
 echo "akuko doctor — toolchain preflight"
 echo "required:"
 check_required "node >= $MIN_NODE" node_ok
@@ -120,12 +140,26 @@ check_optional "chrome / chromium" chromium_present
 if is_windows; then
   check_optional "HYPERFRAMES_BROWSER_PATH" browser_path_ok
 fi
+echo "optional (music videos: finding the bars):"
+check_optional "python3 + librosa" librosa_ok
 
 echo "---"
 if is_windows && ! browser_path_ok; then
   echo "hint: on Windows set HYPERFRAMES_BROWSER_PATH to your Chrome executable, e.g. in PowerShell:"
   echo "      setx HYPERFRAMES_BROWSER_PATH \"C:\\Program Files\\Google\\Chrome\\Application\\chrome.exe\""
   echo "      (doctor never changes your environment; \`/akuko setup\` shows the same steps)"
+fi
+
+if ! librosa_ok; then
+  if hidden librosa || python_cmd >/dev/null; then
+    echo "hint: librosa is missing, so a music video's beat grid cannot be found automatically. Install it with"
+    echo "      \`$(python_cmd 2>/dev/null || echo python3) -m pip install librosa\`, or write the grid by hand:"
+  else
+    echo "hint: no Python found, so a music video's beat grid cannot be found automatically (needs python3 + librosa)."
+    echo "      Install Python 3 and \`pip install librosa\`, or write the grid by hand:"
+  fi
+  echo "      breakdown/cli.ts intake --route song ... --bpm <n> [--first-bar <s>]   (or --grid <beat-grid.json>)"
+  echo "      Short films do not need it."
 fi
 
 # Runtime packages first, without importing them: an installed skill has no node_modules,
