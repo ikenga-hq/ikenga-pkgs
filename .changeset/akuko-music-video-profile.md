@@ -1,5 +1,0 @@
----
-'@ikenga/skill-akuko': minor
----
-
-A `music-video` profile: the song is the spine. `breakdown/cli.ts new --profile music-video`, then `intake --route song` records the master audio as the clock, the lyrics as timed lines (`audio.lines[]`, ids `lyric-<n>`) and a beat grid (tempo, bar starts, sections) kept beside `akuko.json` as `audio/beat-grid.json` and reviewed at intake. The grid comes from `studio-beat-detect` (librosa), or by hand (`--bpm`, `--first-bar`, or `--grid <json>`), and the sections from the person's song map. `plan` and `apply` cut each section into a scene and its bars into shots (`s<N>_b<M>`, 1, 2 or 4 bars, every cut on a bar, none longer than the model clip limit), each with its film time and the lyric lines that start in it; re-running changes nothing. The same stages, bibles, board, rough cut and Resolve handoff follow unchanged. Deliveries: a 16:9 master and a planned 9:16 reframe. `doctor` reports a missing librosa and how to go on without it. The film profile is unchanged.
