@@ -41,6 +41,7 @@ import {
   listUnits,
   type AkukoProject,
   type Asset,
+  type BibleEntry,
   type Comment,
   type Decision,
   type Flag,
@@ -50,6 +51,7 @@ import {
 } from '../schema/akuko-project.ts';
 import { CHAT_VIEW, conformedViewIds, type ConformedInput } from './conformed.ts';
 import { isIdleMotionUnit, motionRollup, refreshMotionStage } from '../motion/stage.ts';
+import { isTypography } from '../motion/treatment.ts';
 import { isExtraTake } from '../providers/outputs.ts';
 
 // ─────────────────────────────────────────────────────────────────────────
@@ -646,10 +648,11 @@ export function foldDecisions(project: AkukoProject, incoming: Iterable<Decision
  * although its shot no longer asks for it (a clip of a shot that is not a video shot, a lip-sync or line cut of a
  * shot that no longer wants one: `motion/stage.ts#isIdleMotionUnit`, WP-32), or an extra take kept on the person's
  * word (manual `ingest --new-take`, `providers/outputs.ts#isExtraTake`): it is reviewed like any asset, but the stage
- * is its planned units. All are kept and shown, never deleted.
+ * is its planned units. The typography entry (`motion/treatment.ts#isTypography`) is reviewed too, but a style for lyric
+ * cards never holds the bible stage back, nor reopens it (and so relocks the stages after it) when it is added later. All are kept and shown, never deleted.
  */
 const outOfRollup = (p: AkukoProject, u: Unit): boolean =>
-  removedAt(p, u) !== undefined || isExtraTake(u) || ('kind' in u && 'tags' in u && isIdleMotionUnit(p, u as Asset));
+  removedAt(p, u) !== undefined || isExtraTake(u) || ('kind' in u && 'tags' in u && isIdleMotionUnit(p, u as Asset)) || ('name' in u && isTypography(u as BibleEntry));
 
 /** Approve or re-open one stage from its counted units. A stage with nothing counted is left as it is. */
 function rollStage(p: AkukoProject, units: Unit[], s: StageId): void {
