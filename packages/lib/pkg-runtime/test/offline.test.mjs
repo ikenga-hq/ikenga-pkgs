@@ -1,4 +1,4 @@
-// Opens every pkg that ships its third-party code in Chromium with all outside
+// Opens every pkg that vendors the shared runtime in Chromium with all outside
 // requests blocked, and checks that it renders and connects to its host.
 //
 // Each page runs twice: with the shell's current iframe sandbox, and with a
@@ -24,7 +24,7 @@ const SANDBOXES = {
   'without browser storage': 'allow-scripts',
 };
 const { consumers } = JSON.parse(readFileSync(join(RUNTIME, 'runtime.manifest.json'), 'utf8'));
-const PKGS = Object.keys(consumers).filter((name) => consumers[name].thirdParty === 'local');
+const PKGS = Object.keys(consumers);
 
 /** Host calls a view makes to load its data. */
 const READS = ['host.dbQuery', 'host.paActions.list'];

@@ -32,7 +32,7 @@
       "role": "third-party-bundle",
       "byteIdenticalAcrossPkgs": true,
       "generatedBy": "build-third-party.mjs",
-      "note": "Only for consumers with \"thirdParty\": \"local\"; ships with dist/THIRD-PARTY-NOTICES.txt.",
+      "note": "Ships with dist/THIRD-PARTY-NOTICES.txt.",
       "exports": ["React", "createRoot", "htm", "QueryClient", "QueryClientProvider", "useQuery", "useMutation", "useQueryClient", "App"]
     },
     "bridge.ext.outbound.js": {
@@ -107,14 +107,14 @@
     }
   },
   "consumers": {
-    "tasks": { "pkgId": "com.ikenga.tasks", "logTag": "tasks", "files": ["bridge", "ui", "operator"], "thirdParty": "local" },
-    "mail": { "pkgId": "com.ikenga.mail", "logTag": "mail", "files": ["bridge", "ui", "facet-filter"], "thirdParty": "local" },
-    "sales": { "pkgId": "com.ikenga.sales", "logTag": "sales", "files": ["bridge", "ui", "dispatch", "create-dispatch", "facet-filter", "operator"], "thirdParty": "local" },
-    "outbound": { "pkgId": "com.ikenga.outbound", "logTag": "outbound", "files": ["bridge", "ui"], "bridgeExt": "outbound", "thirdParty": "local" },
-    "content": { "pkgId": "com.ikenga.content", "logTag": "content", "files": ["bridge", "ui", "dispatch", "create-dispatch", "operator"], "thirdParty": "local" },
-    "research": { "pkgId": "com.ikenga.research", "logTag": "research", "files": ["bridge", "ui", "create-dispatch", "facet-filter", "operator"], "thirdParty": "local" },
-    "strategy": { "pkgId": "com.ikenga.strategy", "logTag": "strategy", "files": ["bridge", "ui", "dispatch", "create-dispatch", "facet-filter", "operator"], "thirdParty": "local" },
-    "finance": { "pkgId": "com.ikenga.finance", "logTag": "finance", "files": ["bridge", "ui"], "thirdParty": "local" },
-    "agent-ops": { "pkgId": "com.ikenga.agent-ops", "logTag": "agent-ops", "files": ["bridge", "ui"], "bridgeExt": "agentops", "thirdParty": "local" }
+    "tasks": { "pkgId": "com.ikenga.tasks", "logTag": "tasks", "files": ["bridge", "ui", "operator"] },
+    "mail": { "pkgId": "com.ikenga.mail", "logTag": "mail", "files": ["bridge", "ui", "facet-filter"] },
+    "sales": { "pkgId": "com.ikenga.sales", "logTag": "sales", "files": ["bridge", "ui", "dispatch", "create-dispatch", "facet-filter", "operator"] },
+    "outbound": { "pkgId": "com.ikenga.outbound", "logTag": "outbound", "files": ["bridge", "ui"], "bridgeExt": "outbound" },
+    "content": { "pkgId": "com.ikenga.content", "logTag": "content", "files": ["bridge", "ui", "dispatch", "create-dispatch", "operator"] },
+    "research": { "pkgId": "com.ikenga.research", "logTag": "research", "files": ["bridge", "ui", "create-dispatch", "facet-filter", "operator"] },
+    "strategy": { "pkgId": "com.ikenga.strategy", "logTag": "strategy", "files": ["bridge", "ui", "dispatch", "create-dispatch", "facet-filter", "operator"] },
+    "finance": { "pkgId": "com.ikenga.finance", "logTag": "finance", "files": ["bridge", "ui"] },
+    "agent-ops": { "pkgId": "com.ikenga.agent-ops", "logTag": "agent-ops", "files": ["bridge", "ui"], "bridgeExt": "agentops" }
   }
 }

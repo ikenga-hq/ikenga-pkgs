@@ -1,8 +1,8 @@
 #!/usr/bin/env node
 /**
- * Fails if a pkg that ships its third-party code (`"thirdParty": "local"` in
+ * Fails if a pkg that vendors the shared runtime (the `consumers` in
  * packages/lib/pkg-runtime/runtime.manifest.json) loads code or styles from
- * another host again.
+ * another host.
  *
  *   - JS: bundles dist/app.js in memory and reads the bundler's own import list,
  *     so comments and strings that merely contain a URL don't count.
@@ -56,10 +56,10 @@ export async function findOutsideImports(entry) {
   );
 }
 
-/** Names (under packages/apps) of the pkgs that ship their third-party code. */
-export function localThirdPartyPkgs() {
+/** Names (under packages/apps) of the pkgs that vendor the shared runtime. */
+export function runtimePkgs() {
   const { consumers } = JSON.parse(readFileSync(join(RUNTIME, 'runtime.manifest.json'), 'utf8'));
-  return Object.keys(consumers).filter((name) => consumers[name].thirdParty === 'local');
+  return Object.keys(consumers);
 }
 
 export async function checkPkg(dist) {
@@ -74,7 +74,7 @@ export async function checkPkg(dist) {
 
 if (process.argv[1] === fileURLToPath(import.meta.url)) {
   let failed = false;
-  for (const name of localThirdPartyPkgs()) {
+  for (const name of runtimePkgs()) {
     const problems = await checkPkg(join(ROOT, 'packages/apps', name, 'dist'));
     if (problems.length === 0) {
       console.log(`✓ ${name}: loads no code from outside the package`);
