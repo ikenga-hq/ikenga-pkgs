@@ -728,8 +728,12 @@ function StreamingState() {
 export function ResearchView({ activeFeature, operatorId }) {
   // View state: 0=Reports | 1=Sources | 2=Personas (persisted to localStorage).
   const [activeView, setActiveView] = useState(() => {
-    const stored = parseInt(localStorage.getItem('ikenga-research-view') ?? '', 10);
-    if ([0, 1, 2].includes(stored)) return stored;
+    try {
+      const stored = parseInt(localStorage.getItem('ikenga-research-view') ?? '', 10);
+      if ([0, 1, 2].includes(stored)) return stored;
+    } catch {
+      /* localStorage unavailable (sandboxed iframe) — fall through */
+    }
     const p = parseInt(new URLSearchParams(window.location.search).get('view') ?? '0', 10);
     return [0, 1, 2].includes(p) ? p : 0;
   });
@@ -792,7 +796,11 @@ export function ResearchView({ activeFeature, operatorId }) {
 
   // ── Persist view ────────────────────────────────────────────────────────────
   useEffect(() => {
-    localStorage.setItem('ikenga-research-view', String(activeView));
+    try {
+      localStorage.setItem('ikenga-research-view', String(activeView));
+    } catch {
+      /* localStorage unavailable (sandboxed iframe) */
+    }
   }, [activeView]);
 
   // ── Pre-select hero report R-01 on mount (Reports view) ─────────────────────

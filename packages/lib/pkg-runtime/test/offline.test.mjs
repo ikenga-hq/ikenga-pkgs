@@ -26,6 +26,9 @@ const SANDBOXES = {
 const { consumers } = JSON.parse(readFileSync(join(RUNTIME, 'runtime.manifest.json'), 'utf8'));
 const PKGS = Object.keys(consumers).filter((name) => consumers[name].thirdParty === 'local');
 
+/** Host calls a view makes to load its data. */
+const READS = ['host.dbQuery', 'host.paActions.list'];
+
 let browser;
 let contentServer;
 let hostServer;
@@ -114,9 +117,11 @@ for (const name of PKGS) {
         // The view is up once it is past the boot and "Connecting…" screens and
         // has asked the host for data.
         await page
-          .waitForFunction(() => window.host.initialized && window.host.calls.includes('host.dbQuery'), null, {
-            timeout: 15_000,
-          })
+          .waitForFunction(
+            (reads) => window.host.initialized && window.host.calls.some((c) => reads.includes(c)),
+            READS,
+            { timeout: 15_000 },
+          )
           .catch(() => {});
         await page.waitForTimeout(500); // let late requests and render errors surface
         const text = await page.frames()[1].evaluate(() => document.getElementById('root').innerText.trim());
@@ -124,7 +129,7 @@ for (const name of PKGS) {
         assert.deepEqual(outside, [], 'requests to other hosts');
         assert.deepEqual(errors, [], 'page errors');
         assert.ok(state.initialized, `no bridge handshake; the page shows: ${text}`);
-        assert.ok(state.calls.includes('host.dbQuery'), `asked the host for no data; the page shows: ${text}`);
+        assert.ok(state.calls.some((c) => READS.includes(c)), `asked the host for no data; the page shows: ${text}`);
         assert.ok(text.length > 0, 'the page is empty');
         assert.doesNotMatch(text, /^(Failed to load|Bridge error|Connecting)/);
       } finally {
