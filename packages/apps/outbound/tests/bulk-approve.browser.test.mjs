@@ -26,7 +26,8 @@ window.mount = (html, rows) => {
     update: ({ draftId, patch }) => {
       if (shell.failUpdate === draftId) throw new Error('disk full');
       const r = db.get(draftId);
-      db.set(draftId, { ...r, status: 'edited', editedJson: JSON.stringify({ ...JSON.parse(r.editedJson ?? '{}'), ...patch }) });
+      const scheduledAt = 'scheduledIso' in patch ? patch.scheduledIso && patch.scheduledIso.slice(0, 19).replace('T', ' ') : r.scheduledAt;
+      db.set(draftId, { ...r, status: 'edited', scheduledAt, editedJson: JSON.stringify({ ...JSON.parse(r.editedJson ?? '{}'), ...patch }) });
       shell.log.push(['update', draftId, patch]);
     },
     commit: ({ draftId }) => { db.set(draftId, { ...db.get(draftId), status: 'committed' }); shell.log.push(['commit', draftId]); },
@@ -194,6 +195,28 @@ outbox('a draft an agent changes during the countdown is held back', [mail('m1')
   await o.sendNow();
   assert.deepEqual(names(await o.sent(1)), ['commit m2']);
   assert.match(await o.item('m1').innerText(), /action failed/);
+});
+
+outbox('an agent changes the subject while the reviewer edits the body: held back', [mail('m1'), mail('m2')], async (o) => {
+  // Changed after the page read the drafts, which it does every 15 seconds.
+  await o.page.evaluate(() => { const r = window.shell.db.get('m1'); window.shell.db.set('m1', { ...r, editedJson: '{"subject":"Agent subject"}' }); });
+  await o.open('m1');
+  // Straight into the field and ⌘↵, so nothing re-reads the drafts in between.
+  await o.ui.locator('.ibx-detail textarea.ibx-body').fill('Reviewed body');
+  await o.ui.locator('.ibx-detail textarea.ibx-body').press('Control+Enter');
+  await o.page.waitForTimeout(500);
+  assert.equal(await o.ui.locator('.ibx-undo').count(), 0, 'no countdown');
+  assert.deepEqual(names(await o.sent(0)), ['update m1']);
+  assert.match(await o.ui.locator('.ibx-detail').innerText(), /Someone else changed this draft/);
+});
+
+outbox('a new schedule set by the reviewer is saved and approved', [mail('m1')], async (o) => {
+  await o.ui.getByRole('button', { name: 'Reschedule' }).click();
+  await o.ui.locator('.ibx-when-edit input').fill('2030-05-01T09:30');
+  await o.ui.getByRole('button', { name: 'Done' }).click();
+  await o.ui.getByRole('button', { name: 'Approve & schedule' }).click();
+  await o.sendNow();
+  assert.deepEqual(names(await o.sent(1)), ['commit m1', 'update m1']);
 });
 
 outbox('a single approval still saves, leaves out and sends', POST, async (o) => {

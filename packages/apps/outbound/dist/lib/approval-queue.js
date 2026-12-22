@@ -14,9 +14,9 @@
 // platforms and unsaved edits. Closing the page ends it, and then nothing is
 // approved. Pure apart from the injected `deps`; unit-tested.
 
-import { toSnakeRow } from './inbox-model.js';
+import { toSnakeRow, toEpoch } from './inbox-model.js';
 
-export const CHANGED = 'This draft changed after you approved it, so it was not sent. Review it and approve again.';
+export const CHANGED = 'Someone else changed this draft, so it was not sent. Review it and approve again.';
 export const GONE = 'This draft is no longer waiting for approval, so nothing was sent from here.';
 export const UNCHECKED = 'Could not check the draft before sending, so it was not sent. Approve it again.';
 
@@ -24,6 +24,60 @@ export const UNCHECKED = 'Could not check the draft before sending, so it was no
 export function rowSignature(row) {
   const r = row?.payloadJson !== undefined ? toSnakeRow(row) : row;
   return JSON.stringify([r?.channel ?? null, r?.payload_json ?? null, r?.edited_json ?? null, r?.scheduled_at ?? null]);
+}
+
+const obj = (json) => {
+  try {
+    const v = typeof json === 'string' ? JSON.parse(json) : json;
+    return v && typeof v === 'object' && !Array.isArray(v) ? v : {};
+  } catch { return {}; }
+};
+/** JSON equality that ignores key order (the shell re-serialises what it stores). */
+function same(a, b) {
+  if (a === b) return true;
+  if (!a || !b || typeof a !== 'object' || typeof b !== 'object' || Array.isArray(a) !== Array.isArray(b)) return false;
+  const keys = Object.keys(a);
+  return keys.length === Object.keys(b).length && keys.every((k) => k in b && same(a[k], b[k]));
+}
+const seconds = (t) => { const ms = toEpoch(t); return ms == null ? null : Math.floor(ms / 1000); };
+const without = (o, keys) => Object.fromEntries(Object.entries(o ?? {}).filter(([k]) => !keys.includes(k)));
+
+/**
+ * After saving `patch`, is the stored row exactly what was shown plus that patch?
+ * If not, somebody else changed it since the page last read it, and the save has
+ * merged the two into something nobody reviewed.
+ *
+ * Follows the shell's `pa_actions::update`: the patch is merged into edited_json
+ * one top-level key at a time, `scheduledIso` also sets scheduled_at, and channel
+ * and payload are left alone. A queue-built post (`sourceBound`) is the
+ * exception: its patch is written into payload.item and its `social` block.
+ */
+export function savedAsShown(shownRow, savedRow, patch, sourceBound = false) {
+  const a = toSnake(shownRow);
+  const b = toSnake(savedRow);
+  if ((a.channel ?? null) !== (b.channel ?? null)) return false;
+  const has = (k) => Object.hasOwn(patch, k);
+  if (!sourceBound) {
+    return a.payload_json === b.payload_json
+      && same({ ...obj(a.edited_json), ...patch }, obj(b.edited_json))
+      && seconds(has('scheduledIso') ? patch.scheduledIso : a.scheduled_at) === seconds(b.scheduled_at);
+  }
+  if (!same(obj(a.edited_json), obj(b.edited_json)) || seconds(a.scheduled_at) !== seconds(b.scheduled_at)) return false;
+  const [pa, pb] = [obj(a.payload_json), obj(b.payload_json)];
+  const [ia, ib] = [pa.item ?? {}, pb.item ?? {}];
+  const [sa, sb] = [ia.social ?? {}, ib.social ?? {}];
+  // Rewritten by an edit; everything else has to be untouched.
+  const derived = ['body', 'firstComment', 'media', 'scheduledIso', 'scheduledLabel', 'threadCount', 'social'];
+  if (!same(without(pa, ['item']), without(pb, ['item'])) || !same(without(ia, derived), without(ib, derived))) return false;
+  if (!same(without(sa, ['content', 'media_url', 'scheduled_for']), without(sb, ['content', 'media_url', 'scheduled_for']))) return false;
+  if ((has('media') ? patch.media?.imageUrls?.[0] ?? null : sa.media_url ?? null) !== (sb.media_url ?? null)) return false;
+  if (seconds(has('scheduledIso') ? patch.scheduledIso : sa.scheduled_for) !== seconds(sb.scheduled_for)) return false;
+  const content = String(sb.content ?? '');
+  if (!has('body') && !has('firstComment')) return content === String(sa.content ?? '');
+  // content is the body, then a marker line and the comment when there is one.
+  const bodyOk = has('body') ? content.startsWith(patch.body) : (ia.body ?? '') === (ib.body ?? '');
+  const commentOk = has('firstComment') ? content.endsWith(patch.firstComment ?? '') : (ia.firstComment ?? null) === (ib.firstComment ?? null);
+  return bodyOk && commentOk;
 }
 
 const WAITING = new Set(['awaiting', 'edited']);
@@ -126,11 +180,8 @@ export function createApprovalQueue(deps) {
       let ok = true;
       for (const id of mine) {
         const now = fresh.byId.get(id);
-        const before = toSnake(shown.get(id));
-        // An edit of a queue-built post is written into its payload; every other
-        // edit leaves the payload alone, so a new payload is somebody else's.
         const bound = d.item.siblings.find((s) => s.id === id)?.sourceBound;
-        if (!now || (!bound && toSnake(now).payload_json !== before.payload_json)) { ok = false; break; }
+        if (!now || !savedAsShown(shown.get(id), now, d.patches[id], bound)) { ok = false; break; }
         shown.set(id, now);
       }
       if (!ok) { setErrors(d.item.ids, CHANGED); continue; }

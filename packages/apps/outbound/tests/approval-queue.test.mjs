@@ -2,7 +2,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { buildInbox, approvalTargets, bulkSummary } from '../dist/lib/inbox-model.js';
-import { createApprovalQueue, CHANGED, GONE, UNCHECKED } from '../dist/lib/approval-queue.js';
+import { createApprovalQueue, savedAsShown, CHANGED, GONE, UNCHECKED } from '../dist/lib/approval-queue.js';
 
 const social = (id, platform, extra = {}) => ({
   id, batchId: 'b1', actionId: 'a', status: 'awaiting', channel: 'buffer', editedJson: null, scheduledAt: null,
@@ -20,7 +20,13 @@ function shell(rows, over = {}) {
   const write = (name, fn) => async (id, arg) => { fn(id, arg); log.push(arg === undefined ? [name, id] : [name, id, arg]); };
   const q = createApprovalQueue({
     readRows: async () => ({ rows: [...db.values()].map((r) => ({ ...r })), inShare: false }),
-    update: write('update', (id, patch) => { const r = db.get(id); r.editedJson = JSON.stringify({ ...JSON.parse(r.editedJson ?? '{}'), ...patch }); r.status = 'edited'; }),
+    // Like the shell: a shallow merge, and `scheduledIso` moves scheduled_at too.
+    update: write('update', (id, patch) => {
+      const r = db.get(id);
+      r.editedJson = JSON.stringify({ ...JSON.parse(r.editedJson ?? '{}'), ...patch });
+      if ('scheduledIso' in patch) r.scheduledAt = patch.scheduledIso && patch.scheduledIso.slice(0, 19).replace('T', ' ');
+      r.status = 'edited';
+    }),
     commit: write('commit', (id) => { db.get(id).status = 'committed'; }),
     reject: write('reject', (id) => { db.get(id).status = 'rejected'; }),
     ...over,
@@ -100,6 +106,66 @@ test('a draft changed while its edits were being saved is held back', async () =
   s.db.get('e1').payloadJson = '{"item":{"body":"rewritten"}}'; // after it was shown
   assert.equal(await s.q.approve([s.ready(item, { e1: { subject: 'S' } })], { label: 'x' }), 0);
   assert.equal(s.q.getState().errors.e1, CHANGED);
+});
+
+test('an agent changing another field while the reviewer edits is held back', async () => {
+  for (const [what, change] of Object.entries({
+    subject: { editedJson: '{"subject":"Agent subject"}' },
+    schedule: { scheduledAt: '2030-01-01 00:00:00' },
+    provider: { channel: 'resend' },
+  })) {
+    const s = shell([email('e1'), email('e2')]);
+    const [a, b] = s.inbox(); // what the page last read
+    Object.assign(s.db.get('e1'), change);
+    assert.equal(await s.q.approve([s.ready(a, { e1: { body: 'Reviewed' } }), s.ready(b, { e2: { body: 'Reviewed' } })], { label: 'x' }), 1, what);
+    await s.q.flush();
+    assert.equal(s.q.getState().errors.e1, CHANGED, what);
+    assert.deepEqual(s.names(), ['update e1', 'update e2', 'commit e2'], what);
+  }
+});
+
+test('an agent overwriting the reviewer’s own edit right after the save is held back', async () => {
+  const s = shell([email('e1')]);
+  const [a] = s.inbox();
+  s.q.setDeps({ readRows: async () => ({ rows: [...s.db.values()].map((r) => ({ ...r, editedJson: '{"body":"Agent"}' })), inShare: false }) });
+  assert.equal(await s.q.approve([s.ready(a, { e1: { body: 'Reviewed' } })], { label: 'x' }), 0);
+  assert.equal(s.q.getState().errors.e1, CHANGED);
+});
+
+test('an edit on top of an earlier one, and a new schedule, are sent', async () => {
+  const s = shell([email('e1', { status: 'edited', editedJson: '{"subject":"Mine","body":"Old"}', scheduledAt: '2026-01-01 08:00:00' })]);
+  const patch = { body: 'New', scheduledIso: '2030-05-01T09:30:00.000Z' };
+  assert.equal(await s.q.approve([s.ready(s.inbox()[0], { e1: patch })], { label: 'x' }), 1);
+  await s.q.flush();
+  assert.deepEqual(s.names(), ['update e1', 'commit e1']);
+});
+
+test('savedAsShown: a cleared schedule, reordered keys and a damaged earlier edit', () => {
+  const at = (editedJson, scheduledAt = null) => ({ channel: 'smtp', payloadJson: '{}', editedJson, scheduledAt });
+  assert.equal(savedAsShown(at(null, '2026-01-01 08:00:00'), at('{"scheduledIso":null}'), { scheduledIso: null }), true);
+  assert.equal(savedAsShown(at('{"a":1,"m":{"x":1,"y":2}}'), at('{"body":"B","m":{"y":2,"x":1},"a":1}'), { body: 'B' }), true);
+  assert.equal(savedAsShown(at('not json'), at('{"body":"B"}'), { body: 'B' }), true);
+  assert.equal(savedAsShown(at(null), at('{"body":"B","subject":"S"}'), { body: 'B' }), false);
+});
+
+test('savedAsShown: queue-built posts are compared field by field', () => {
+  const at = (social = {}, item = {}, row = {}) => {
+    const soc = { platform: 'linkedin', account: 'royalti', content: 'Hello\n---firstcomment---\nLink', media_url: null, scheduled_for: null, ...social };
+    const [body, comment] = soc.content.split('\n---firstcomment---\n');
+    return { channel: 'buffer', editedJson: null, scheduledAt: null, payloadJson: JSON.stringify({ item: { kind: 'social', body, firstComment: comment, recipient: 'R', social: soc, ...item }, meta: {} }), ...row };
+  };
+  const ok = (saved, patch) => savedAsShown(at(), saved, patch, true);
+  assert.equal(ok(at({ content: 'New\n---firstcomment---\nLink' }), { body: 'New' }), true);
+  assert.equal(ok(at({ content: 'Hello' }), { firstComment: null }), true);
+  assert.equal(ok(at({ media_url: 'https://a/b.png' }, { media: { kind: 'single' } }), { media: { kind: 'single', imageUrls: ['https://a/b.png'] } }), true);
+  assert.equal(ok(at({ scheduled_for: '2030-05-01T09:30:00Z' }, { scheduledLabel: 'May' }), { scheduledIso: '2030-05-01T09:30:00.000Z' }), true);
+  // Somebody else's change next to the reviewer's:
+  assert.equal(ok(at({ content: 'New\n---firstcomment---\nOther link' }), { body: 'New' }), false, 'comment');
+  assert.equal(ok(at({ content: 'Other\n---firstcomment---\nMine' }), { firstComment: 'Mine' }), false, 'body');
+  assert.equal(ok(at({ content: 'New\n---firstcomment---\nLink', media_url: 'https://a/b.png' }), { body: 'New' }), false, 'image');
+  assert.equal(ok(at({ content: 'New\n---firstcomment---\nLink', scheduled_for: '2030-01-01T00:00:00Z' }), { body: 'New' }), false, 'schedule');
+  assert.equal(ok(at({ content: 'New\n---firstcomment---\nLink', account: 'other' }), { body: 'New' }), false, 'account');
+  assert.equal(ok(at({ content: 'New\n---firstcomment---\nLink' }, { recipient: 'S' }), { body: 'New' }), false, 'recipient');
 });
 
 test('a draft rejected or sent elsewhere during the countdown is not committed', async () => {

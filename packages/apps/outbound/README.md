@@ -30,8 +30,8 @@ A single list of every draft that needs a decision, across all channels.
 - **Actions.**
   - Approve (⌘↵) with a 10 s undo window; bulk approve shares one window.
     - Single and bulk approval take the same path (`approval-queue.js`): unsaved edits and the attachments shown are saved first, and left-out platforms are rejected. The bulk bar says what will be sent.
-    - Before sending, the drafts are read again. One that changed after it was approved is held back with an error.
-    - Approving another draft sends the pending one at once. Switching tabs keeps the countdown; closing the page ends it, and nothing is approved.
+    - Before sending, the drafts are read again. One that somebody else changed since it was shown is held back with an error, also when that happened while the reviewer was editing it.
+    - Approving another draft sends the pending one at once. Switching tabs keeps the countdown; closing the page (or leaving the Outbox for another page in Ikenga) ends it. Nothing is approved then: the draft is still in the inbox, waiting, with its edits saved.
   - Reject with saved reasons, Retry for failed sends, Reschedule, and Send to chat.
   - **Only what the sender sends is editable** (`editCaps` in `inbox-model.js`, mirroring the deployed `ikenga-sender`):
     - Email, sequence and newsletter drafts: subject, body and schedule. SMTP and Resend attach no images (shown read-only with a note). listmonk sends the preheader as a hidden preview block on HTML bodies. There is no A/B subject (listmonk has no native A/B test).
