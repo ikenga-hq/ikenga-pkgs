@@ -28,14 +28,14 @@
     "test:offline": "node --test test/offline.test.mjs"
   },
   "devDependencies": {
-    "@modelcontextprotocol/ext-apps": "1.7.1",
-    "@modelcontextprotocol/sdk": "1.32.0",
+    "@modelcontextprotocol/ext-apps": "1.7.5",
+    "@modelcontextprotocol/sdk": "1.32.2",
     "@tanstack/react-query": "5.108.9",
-    "esbuild": "0.27.7",
+    "esbuild": "0.28.2",
     "htm": "3.1.1",
-    "playwright": "1.61.1",
-    "react": "19.0.9",
-    "react-dom": "19.0.9",
+    "playwright": "1.65.2",
+    "react": "19.3.1",
+    "react-dom": "19.3.1",
     "zod": "3.25.76"
   }
 }
