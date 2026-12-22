@@ -9,5 +9,6 @@
     "skipLibCheck": true,
     "lib": ["es2022", "dom", "dom.iterable"]
   },
-  "include": ["dist/**/*.js", "dist/**/*.d.ts"]
+  "include": ["dist/**/*.js", "dist/**/*.d.ts"],
+  "exclude": ["dist/lib/third-party.js"]
 }
