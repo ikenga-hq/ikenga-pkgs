@@ -81,7 +81,7 @@ jobs:
           git status --porcelain
           test -z "$(git status --porcelain)"
 
-      # Pkgs that ship their third-party code must not load any from a CDN again.
+      # Pkgs ship their third-party code, so none may load any from a CDN.
       - run: pnpm check:outside-imports
 
       # Open those pkgs in a browser with every outside request blocked. Always

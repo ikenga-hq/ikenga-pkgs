@@ -20,7 +20,6 @@
     "third-party.js",
     "THIRD-PARTY-NOTICES.txt",
     "vendor.mjs",
-    "legacy-cdn.mjs",
     "runtime.manifest.json",
     "README.md"
   ],
@@ -30,13 +29,13 @@
   },
   "devDependencies": {
     "@modelcontextprotocol/ext-apps": "1.7.1",
-    "@modelcontextprotocol/sdk": "1.29.0",
+    "@modelcontextprotocol/sdk": "1.32.0",
     "@tanstack/react-query": "5.108.9",
     "esbuild": "0.27.7",
     "htm": "3.1.1",
     "playwright": "1.61.1",
-    "react": "19.0.0",
-    "react-dom": "19.0.0",
+    "react": "19.0.9",
+    "react-dom": "19.0.9",
     "zod": "3.25.76"
   }
 }

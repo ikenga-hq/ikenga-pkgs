@@ -1,9 +1,9 @@
 import assert from 'node:assert/strict';
-import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import test from 'node:test';
-import { checkPkg, findInMarkup, localThirdPartyPkgs } from './check-outside-imports.mjs';
+import { checkPkg, findInMarkup, runtimePkgs } from './check-outside-imports.mjs';
 
 function dist(files) {
   const dir = mkdtempSync(join(tmpdir(), 'outside-imports-'));
@@ -52,6 +52,12 @@ test('finds outside code, styles and fonts in HTML and CSS', () => {
   assert.deepEqual(findInMarkup('a { background: url(data:image/png;base64,AA) }'), []);
 });
 
-test('finance is covered', () => {
-  assert.ok(localThirdPartyPkgs().includes('finance'));
+test('covers every app whose build vendors the shared runtime', () => {
+  const apps = new URL('../packages/apps/', import.meta.url);
+  const vendoring = readdirSync(apps).filter((name) => {
+    const script = new URL(`${name}/scripts/build.mjs`, apps);
+    return existsSync(script) && readFileSync(script, 'utf8').includes('vendorRuntime(');
+  });
+  assert.ok(vendoring.length > 0);
+  assert.deepEqual(runtimePkgs().sort(), vendoring.sort());
 });
