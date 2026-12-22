@@ -1,5 +1,15 @@
 # @ikenga/pkg-finance
 
+## 0.3.4
+
+### Patch Changes
+
+- [#253](https://github.com/ikenga-hq/ikenga-pkgs/pull/253) [`def2b85`](https://github.com/ikenga-hq/ikenga-pkgs/commit/def2b85214d9fc5905993344935f828618113e3c) Thanks [@nedjamez](https://github.com/nedjamez)! - Finance opens without a network connection. React, ReactDOM, htm, TanStack Query and the MCP Apps SDK now ship inside the package at exact versions, instead of being downloaded from a CDN each time the page opens. Their licence notices are in `dist/THIRD-PARTY-NOTICES.txt`.
+
+- [#257](https://github.com/ikenga-hq/ikenga-pkgs/pull/257) [`cb8a063`](https://github.com/ikenga-hq/ikenga-pkgs/commit/cb8a063c0a6c5962e81c79be9d7fc37ebd11839c) Thanks [@nedjamez](https://github.com/nedjamez)! - Updates the bundled MCP SDK to 1.32.0 and React to 19.0.9.
+
+- [#260](https://github.com/ikenga-hq/ikenga-pkgs/pull/260) [`b0ffb02`](https://github.com/ikenga-hq/ikenga-pkgs/commit/b0ffb023947d114cec611eba824ed501c87aa865) Thanks [@nedjamez](https://github.com/nedjamez)! - Updates the bundled zod to 4.6.7.
+
 ## 0.3.3
 
 ### Patch Changes

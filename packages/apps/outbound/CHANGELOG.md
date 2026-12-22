@@ -1,5 +1,24 @@
 # @ikenga/pkg-outbound
 
+## 0.4.1
+
+### Patch Changes
+
+- [#256](https://github.com/ikenga-hq/ikenga-pkgs/pull/256) [`ef8e6c2`](https://github.com/ikenga-hq/ikenga-pkgs/commit/ef8e6c212b25a6932ac7c0e5e78e0f8055df49d1) Thanks [@nedjamez](https://github.com/nedjamez)! - The package opens without a network connection. React, ReactDOM, htm, TanStack Query and the MCP Apps SDK now ship inside it at exact versions, instead of being downloaded from a CDN each time the page opens. Their licence notices are in `dist/THIRD-PARTY-NOTICES.txt`.
+
+- [#262](https://github.com/ikenga-hq/ikenga-pkgs/pull/262) [`ac0b80f`](https://github.com/ikenga-hq/ikenga-pkgs/commit/ac0b80fc7c94c66366a02f04e44119ec9c45afd4) Thanks [@nedjamez](https://github.com/nedjamez)! - Bulk approve sends what you see.
+
+  - A platform you switched off stays off when you open another draft, shows on the list row, and is left out by bulk approve too.
+  - Bulk approve saves unsaved edits and attaches the files shown before it sends. A draft that can't be saved is skipped with its error, and the others go on.
+  - The bulk bar says how many drafts will be sent and where.
+  - A draft that somebody else changes while you edit it, or during the countdown, is held back instead of being sent in its new form.
+  - Switching to Schedule or Sent no longer drops a running countdown, and Undo is available there too.
+  - Undo after a bulk approval restores the selection.
+
+- [#257](https://github.com/ikenga-hq/ikenga-pkgs/pull/257) [`cb8a063`](https://github.com/ikenga-hq/ikenga-pkgs/commit/cb8a063c0a6c5962e81c79be9d7fc37ebd11839c) Thanks [@nedjamez](https://github.com/nedjamez)! - Updates the bundled MCP SDK to 1.32.0 and React to 19.0.9.
+
+- [#260](https://github.com/ikenga-hq/ikenga-pkgs/pull/260) [`b0ffb02`](https://github.com/ikenga-hq/ikenga-pkgs/commit/b0ffb023947d114cec611eba824ed501c87aa865) Thanks [@nedjamez](https://github.com/nedjamez)! - Updates the bundled zod to 4.6.7.
+
 ## 0.4.0
 
 ### Minor Changes
