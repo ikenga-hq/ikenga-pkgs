@@ -15,7 +15,6 @@
 import { readFileSync, writeFileSync, copyFileSync, mkdirSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import { dirname, join } from 'node:path';
-import { toLegacyCdn } from './legacy-cdn.mjs';
 
 const RUNTIME_DIR = dirname(fileURLToPath(import.meta.url));
 
@@ -25,12 +24,12 @@ const EXT_FILE = {
   agentops: 'bridge.ext.agentops.js',
 };
 
-/** Does this pkg ship third-party.js, or still load from the CDN? See runtime.manifest.json. */
-function usesLocalThirdParty(pkgId) {
+/** The CI checks cover the pkgs listed in runtime.manifest.json, so refuse an unlisted one. */
+function assertListed(pkgId) {
   const { consumers } = JSON.parse(readFileSync(join(RUNTIME_DIR, 'runtime.manifest.json'), 'utf8'));
-  const consumer = Object.values(consumers).find((c) => c.pkgId === pkgId);
-  if (!consumer) throw new Error(`[pkg-runtime] ${pkgId} is not a consumer in runtime.manifest.json`);
-  return consumer.thirdParty === 'local';
+  if (!Object.values(consumers).some((c) => c.pkgId === pkgId)) {
+    throw new Error(`[pkg-runtime] ${pkgId} is not a consumer in runtime.manifest.json`);
+  }
 }
 
 function renderPkgId(pkgId, logTag) {
@@ -58,24 +57,17 @@ function renderPkgId(pkgId, logTag) {
  */
 export function vendorRuntime({ destLibDir, pkgId, logTag, files, bridgeExt }) {
   mkdirSync(destLibDir, { recursive: true });
-  const written = [];
-  const local = usesLocalThirdParty(pkgId);
-  const readRuntime = (file) => {
-    const source = readFileSync(join(RUNTIME_DIR, file), 'utf8');
-    return local ? source : toLegacyCdn(file, source);
-  };
-  if (local) {
-    copyFileSync(join(RUNTIME_DIR, 'third-party.js'), join(destLibDir, 'third-party.js'));
-    copyFileSync(
-      join(RUNTIME_DIR, 'THIRD-PARTY-NOTICES.txt'),
-      join(destLibDir, '..', 'THIRD-PARTY-NOTICES.txt'),
-    );
-    written.push('third-party.js', 'THIRD-PARTY-NOTICES.txt');
-  }
+  assertListed(pkgId);
+  copyFileSync(join(RUNTIME_DIR, 'third-party.js'), join(destLibDir, 'third-party.js'));
+  copyFileSync(
+    join(RUNTIME_DIR, 'THIRD-PARTY-NOTICES.txt'),
+    join(destLibDir, '..', 'THIRD-PARTY-NOTICES.txt'),
+  );
+  const written = ['third-party.js', 'THIRD-PARTY-NOTICES.txt'];
   for (const name of files) {
     if (name === 'bridge') {
       writeFileSync(join(destLibDir, 'pkg-id.js'), renderPkgId(pkgId, logTag));
-      let out = readRuntime('bridge.js');
+      let out = readFileSync(join(RUNTIME_DIR, 'bridge.js'), 'utf8');
       if (bridgeExt) {
         const frag = EXT_FILE[bridgeExt];
         if (!frag) throw new Error(`[pkg-runtime] unknown bridgeExt: ${bridgeExt}`);
@@ -85,7 +77,7 @@ export function vendorRuntime({ destLibDir, pkgId, logTag, files, bridgeExt }) {
       writeFileSync(join(destLibDir, 'bridge.js'), out);
       written.push('pkg-id.js', 'bridge.js');
     } else {
-      writeFileSync(join(destLibDir, `${name}.js`), readRuntime(`${name}.js`));
+      copyFileSync(join(RUNTIME_DIR, `${name}.js`), join(destLibDir, `${name}.js`));
       written.push(`${name}.js`);
     }
   }
