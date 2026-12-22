@@ -68,6 +68,12 @@ jobs:
       # fails CI. Catches the hand-vendored CSS-string drift the tasks build
       # (scripts/build.mjs) was added to kill — and applies to every pkg.
       - run: git diff --exit-code
+      - name: How to fix third-party drift
+        if: failure()
+        run: |
+          if ! git diff --quiet -- '*third-party.js' '*THIRD-PARTY-NOTICES.txt'; then
+            echo "::error::The bundled third-party file is out of date. Run 'pnpm third-party:update' and commit the result."
+          fi
 
       # `git diff` can't see a file the build created but nobody committed.
       - name: No uncommitted build output

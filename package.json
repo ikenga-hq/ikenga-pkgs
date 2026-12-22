@@ -12,6 +12,8 @@
 		"sign:manifests:check": "node scripts/sign-manifests.mjs --check",
 		"check:outside-imports": "node scripts/check-outside-imports.mjs",
 		"test:offline": "pnpm --filter @ikenga/pkg-runtime test:offline",
+		"third-party:update": "node scripts/third-party.mjs update",
+		"third-party:audit": "node scripts/third-party.mjs audit",
 		"lift:requires": "node scripts/lift-requires.mjs",
 		"lift:requires:check": "node scripts/lift-requires.mjs --check",
 		"changeset": "changeset",

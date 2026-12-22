@@ -29,9 +29,11 @@ cannot import across packages at runtime).
 opens offline and runs the exact versions in `pnpm-lock.yaml`.
 
 - **Updating or adding a library:** change the exact version in `package.json` (and
-  `third-party.entry.js` for a new export), run `pnpm install`, then
-  `pnpm --filter @ikenga/pkg-runtime build` and only then `pnpm -r build`. Commit
-  the results with a changeset that names every consumer.
+  `third-party.entry.js` for a new export), then run `pnpm third-party:update`. It
+  rebuilds the file and every pkg that ships it, and writes the changeset. Do the
+  same on a Dependabot branch: its CI stays red until the result is committed.
+- **Known vulnerabilities:** `pnpm third-party:audit` checks only the libraries in
+  the file. Run it by hand, for example before a release.
 - **Notices** are generated from the packages the bundler put in the file. The build
   fails on a package without a licence file, or with a licence that is not on the
   list in `build-third-party.mjs`.
