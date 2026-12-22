@@ -56,4 +56,6 @@ pnpm install   # fetches @ikenga/tokens
 node scripts/build.mjs   # vendors tokens-css.js + app-kit-css.js + finance-css.js
 ```
 
+React, htm, TanStack Query and the MCP Apps SDK ship inside the package as `dist/lib/third-party.js`, so it opens without a network. Their licences are in `dist/THIRD-PARTY-NOTICES.txt`. See `packages/lib/pkg-runtime`.
+
 The build script copies `@ikenga/tokens/dist/tokens-css.js` and `@ikenga/tokens/dist/app-kit-css.js` into `dist/lib/` and codegens `dist/lib/finance-css.js` from `dist/finance.css`. CI guards drift with `pnpm -r build && git diff --exit-code`.

@@ -69,6 +69,21 @@ jobs:
       # (scripts/build.mjs) was added to kill — and applies to every pkg.
       - run: git diff --exit-code
 
+      # `git diff` can't see a file the build created but nobody committed.
+      - name: No uncommitted build output
+        run: |
+          git status --porcelain
+          test -z "$(git status --porcelain)"
+
+      # Pkgs that ship their third-party code must not load any from a CDN again.
+      - run: pnpm check:outside-imports
+
+      # Open those pkgs in a browser with every outside request blocked. Always
+      # runs: a pkg's page can break without pkg-runtime itself changing.
+      - name: Install headless Chromium
+        run: pnpm --filter @ikenga/pkg-runtime exec playwright install --with-deps --only-shell chromium
+      - run: pnpm test:offline
+
       # Version drift guard: manifest.json must match package.json in every
       # pkg — the registry advertises the npm version but the shell kernel
       # records the manifest version, so drift makes updates install without

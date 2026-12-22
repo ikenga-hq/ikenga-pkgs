@@ -10,6 +10,8 @@
 		"check:package-meta": "node scripts/check-package-meta.mjs",
 		"sign:manifests": "node scripts/sign-manifests.mjs",
 		"sign:manifests:check": "node scripts/sign-manifests.mjs --check",
+		"check:outside-imports": "node scripts/check-outside-imports.mjs",
+		"test:offline": "pnpm --filter @ikenga/pkg-runtime test:offline",
 		"lift:requires": "node scripts/lift-requires.mjs",
 		"lift:requires:check": "node scripts/lift-requires.mjs --check",
 		"changeset": "changeset",

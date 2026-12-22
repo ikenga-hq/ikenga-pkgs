@@ -28,6 +28,13 @@
       "generatedBy": "vendor.mjs renderPkgId()",
       "exports": ["PKG_ID", "LOG_TAG"]
     },
+    "third-party.js": {
+      "role": "third-party-bundle",
+      "byteIdenticalAcrossPkgs": true,
+      "generatedBy": "build-third-party.mjs",
+      "note": "Only for consumers with \"thirdParty\": \"local\"; ships with dist/THIRD-PARTY-NOTICES.txt.",
+      "exports": ["React", "createRoot", "htm", "QueryClient", "QueryClientProvider", "useQuery", "useMutation", "useQueryClient", "App"]
+    },
     "bridge.ext.outbound.js": {
       "role": "bridge-fragment",
       "appendsTo": "bridge.js",
@@ -107,7 +114,7 @@
     "content": { "pkgId": "com.ikenga.content", "logTag": "content", "files": ["bridge", "ui", "dispatch", "create-dispatch", "operator"] },
     "research": { "pkgId": "com.ikenga.research", "logTag": "research", "files": ["bridge", "ui", "create-dispatch", "facet-filter", "operator"] },
     "strategy": { "pkgId": "com.ikenga.strategy", "logTag": "strategy", "files": ["bridge", "ui", "dispatch", "create-dispatch", "facet-filter", "operator"] },
-    "finance": { "pkgId": "com.ikenga.finance", "logTag": "finance", "files": ["bridge", "ui"] },
+    "finance": { "pkgId": "com.ikenga.finance", "logTag": "finance", "files": ["bridge", "ui"], "thirdParty": "local" },
     "agent-ops": { "pkgId": "com.ikenga.agent-ops", "logTag": "agent-ops", "files": ["bridge", "ui"], "bridgeExt": "agentops" }
   }
 }
