@@ -1,0 +1,22 @@
+# Only the third-party libraries that ship inside the app pkgs, and the tools
+# that build and test that file. Everything else is updated by hand.
+#
+# These pull requests fail CI until someone checks out the branch, runs
+# `pnpm third-party:update` and commits the result: the bundled file is generated.
+version: 2
+updates:
+  - package-ecosystem: npm
+    directory: /packages/lib/pkg-runtime
+    schedule:
+      interval: monthly
+    # Leave time for a bad release to be noticed. Security updates don't wait.
+    cooldown:
+      default-days: 14
+    open-pull-requests-limit: 2
+    groups:
+      third-party:
+        patterns: ['*']
+    ignore:
+      # Major versions change behaviour, or have to move together with the shell.
+      - dependency-name: '*'
+        update-types: ['version-update:semver-major']
