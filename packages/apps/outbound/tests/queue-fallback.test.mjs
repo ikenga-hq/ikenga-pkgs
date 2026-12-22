@@ -5,7 +5,7 @@ import { register } from 'node:module';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 
-// Register ESM loader for https://esm.sh/ imports
+// Mock the third-party libraries (React, TanStack Query, MCP Apps SDK)
 register('./test-loader.mjs', import.meta.url);
 
 import {

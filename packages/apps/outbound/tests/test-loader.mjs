@@ -1,6 +1,6 @@
-// ESM loader for tests to intercept https://esm.sh/ imports in Node.js
+// ESM loader for tests: replaces the bundled third-party.js with small mocks
 export async function resolve(specifier, context, nextResolve) {
-  if (specifier.startsWith('https://')) {
+  if (specifier === './third-party.js') {
     const mock = `
       export class App {
         getHostContext() { return {}; }
@@ -50,7 +50,9 @@ export async function resolve(specifier, context, nextResolve) {
       export const useMutation = () => ({ mutate: () => {}, isPending: false });
       export const useQueryClient = () => ({ invalidateQueries: () => {} });
       export const useAutoGrow = () => {};
-      export const createElement = (type, props, ...children) => ({ type, props: { ...(props || {}), children: children.flat() } });
+      export const Fragment = 'fragment';
+      export const createRoot = () => ({ render() {} });
+      const createElement = (type, props, ...children) => ({ type, props: { ...(props || {}), children: children.flat() } });
       const htmBind = (cr) => (strings, ...values) => {
         let str = '';
         for (let i = 0; i < strings.length; i++) {
@@ -70,7 +72,10 @@ export async function resolve(specifier, context, nextResolve) {
         }
         return { type: 'vnode', str, strings, values };
       };
-      export default { bind: htmBind };
+      export const htm = { bind: htmBind };
+      export const React = {
+        useState, useEffect, useLayoutEffect, useMemo, useRef, useCallback, useReducer, createElement, Fragment,
+      };
       export const cn = (...args) => args.filter(Boolean).join(' ');
       export const Icon = (props) => ({ type: 'icon', props });
     `;

@@ -3,8 +3,7 @@
 // The viewer serves a previewed HTML file on its own (single-file / own-dir
 // mount, opaque sandboxed origin, CSP: scripts only from 'self' + a few CDNs,
 // images only 'self' / data: / blob:). So the demo must carry everything:
-// the real dist build bundled inline (esm.sh deps stay external — allowed and
-// CORS-enabled) and the fixture images inlined as data: URIs.
+// the real dist build bundled inline, third-party code included, and the fixture images inlined as data: URIs.
 //
 //   node scripts/build-demo.mjs [outFile]   (default: ../../../../design/outbox-redesign/inbox-demo.html)
 import { execFileSync } from 'node:child_process';
@@ -18,7 +17,7 @@ const out = resolve(process.argv[2] ?? join(pkg, '../../../../design/outbox-rede
 const tmp = mkdtempSync(join(tmpdir(), 'outbox-demo-'));
 const entry = join(tmp, 'entry.js');
 writeFileSync(entry, `import ${JSON.stringify(join(pkg, 'dist/app.js'))};\n`);
-execFileSync('npx', ['-y', 'esbuild@0.24.2', entry, '--bundle', '--format=esm', '--external:https://*', '--minify', `--outfile=${join(tmp, 'b.js')}`], { stdio: 'inherit' });
+execFileSync('npx', ['-y', 'esbuild@0.24.2', entry, '--bundle', '--format=esm', '--minify', `--outfile=${join(tmp, 'b.js')}`], { stdio: 'inherit' });
 const js = readFileSync(join(tmp, 'b.js'), 'utf8').replace(/<\/script/gi, '<\\/script');
 
 const imgDir = join(pkg, 'demo/img');

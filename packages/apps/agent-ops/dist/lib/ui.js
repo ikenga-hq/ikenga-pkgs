@@ -1,4 +1,5 @@
-// React + htm via esm.sh — no JSX transpile needed. Forkers edit JS, reload.
+// React + htm from the vendored third-party.js, so no JSX transpile is needed.
+// Forkers edit JS, reload.
 //
 // SOURCE OF TRUTH (WP-19). This is the single, byte-identical UI runtime vendored
 // into every no-build app pkg's dist/lib/ui.js. It supersedes the ~80%-shared
@@ -10,16 +11,16 @@
 // htm uses tagged template literals to render React elements. Same mental model
 // as JSX (component tags, expressions in ${}), just without a build step.
 
-import * as React from 'https://esm.sh/react@19.0.0';
-import * as ReactDOMClient from 'https://esm.sh/react-dom@19.0.0/client';
-import htm from 'https://esm.sh/htm@3.1.1';
 import {
+  React,
+  createRoot,
+  htm,
   QueryClient,
   QueryClientProvider,
   useQuery,
   useMutation,
   useQueryClient,
-} from 'https://esm.sh/@tanstack/react-query@5?deps=react@19.0.0';
+} from './third-party.js';
 
 export const {
   useState,
@@ -30,12 +31,12 @@ export const {
   useReducer,
   Fragment,
 } = React;
-export const createRoot = ReactDOMClient.createRoot;
+export { createRoot };
 export const html = htm.bind(React.createElement);
 
 // TanStack Query — caching layer carried over from the source app (triage
-// counts query + list/detail caches). Pinned to the source's installed major
-// (@tanstack/react-query ^5.100.6 → 5). `?deps=react@19` keeps a single React.
+// counts query + list/detail caches). The exact version is pinned in
+// @ikenga/pkg-runtime; one bundle means a single React.
 export {
   QueryClient,
   QueryClientProvider,

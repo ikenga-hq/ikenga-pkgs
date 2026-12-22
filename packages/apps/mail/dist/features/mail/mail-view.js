@@ -937,13 +937,20 @@ function ProposalsView({ queryClient }) {
   `;
 }
 
+/** Last-used view, or Inbox when there is none or storage is unavailable. */
+function loadView() {
+  try {
+    return localStorage.getItem(VIEW_STORAGE_KEY) ?? 'inbox';
+  } catch {
+    return 'inbox'; // sandboxed iframe
+  }
+}
+
 export function MailView({ activeFeature }) {
   const queryClient = useQueryClient();
 
   // Persist view selection
-  const [view, setView] = useState(
-    () => localStorage.getItem(VIEW_STORAGE_KEY) ?? 'inbox'
-  );
+  const [view, setView] = useState(loadView);
   const [selectedId, setSelectedId] = useState(null);
   const [searchTerm, setSearchTerm] = useState("");
   // Grouping mode for the "Threads" nav group: 'date' (default), 'person', 'tag'.
@@ -961,7 +968,11 @@ export function MailView({ activeFeature }) {
     setSelectedId(null);
     setGroupMode('date');
     setActiveFacet(RESET_FACET);
-    localStorage.setItem(VIEW_STORAGE_KEY, newView);
+    try {
+      localStorage.setItem(VIEW_STORAGE_KEY, newView);
+    } catch {
+      /* localStorage unavailable (sandboxed iframe): the view still changes */
+    }
   };
 
   // Sync active feature from shell side-menu. Three namespaces:

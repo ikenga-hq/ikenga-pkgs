@@ -2,7 +2,7 @@
 
 Ikenga pkg — **schedule observability** and **agent run history** over the
 local `ikenga.db`. Multi-file iframe pkg, **no build step**. React 19 + htm +
-TanStack Query via esm.sh.
+TanStack Query, shipped inside the package.
 
 | | |
 |---|---|
@@ -31,7 +31,8 @@ agent-ops/
     ├── app.js                # bridge + theme mirror + QueryClient → mounts <ScheduleView/>
     ├── lib/
     │   ├── view-model.js     # G-VIEW contract (FROZEN) + FIXTURE + validators
-    │   ├── ui.js             # React, ReactDOM, htm, TanStack Query (esm.sh) + Icon/Button/cn
+    │   ├── ui.js             # React, ReactDOM, htm, TanStack Query + Icon/Button/cn
+    │   ├── third-party.js    # those libraries + the MCP Apps SDK, bundled (GENERATED, do not edit)
     │   ├── bridge.js         # @modelcontextprotocol/ext-apps wrapper (tagged [agent-ops])
     │   ├── tokens-css.js     # @ikenga/tokens CSS-as-JS-string (vendored — GENERATED, do not edit)
     │   ├── agent-ops-css.js  # pane CSS-as-JS-string (GENERATED from dist/agent-ops.css, do not edit)
@@ -72,5 +73,7 @@ multi-WP re-sync.
 
 - `script-src` / `style-src` / `font-src`: `https://esm.sh`
 - `connect-src`: `https://esm.sh`
+
+They date from when the libraries were loaded from there. Nothing uses them any more.
 
 See [`docs/pkg-patterns/01-ui-iframe.md`](../../../../docs/pkg-patterns/01-ui-iframe.md).
