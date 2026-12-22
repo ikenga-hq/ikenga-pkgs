@@ -223,7 +223,7 @@ CC-BY-4.0. See https://creativecommons.org/licenses/by/4.0/legalcode for
 the full license text.
 
 ==============================================================================
-@modelcontextprotocol/sdk@1.29.0 (MIT)
+@modelcontextprotocol/sdk@1.32.0 (MIT)
 ==============================================================================
 
 MIT License
@@ -507,7 +507,7 @@ Apache License
    limitations under the License.
 
 ==============================================================================
-react-dom@19.0.0 (MIT)
+react-dom@19.0.9 (MIT)
 ==============================================================================
 
 MIT License
@@ -533,7 +533,7 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 
 ==============================================================================
-react@19.0.0 (MIT)
+react@19.0.9 (MIT)
 ==============================================================================
 
 MIT License
