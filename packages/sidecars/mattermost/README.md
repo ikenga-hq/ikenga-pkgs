@@ -564,7 +564,7 @@ neither inside nor above the hub. That is enforced at load, not a convention (se
 - **Bash** is an exact allowlist: `Bash(<interpreter> <script path>)`, optionally ending `:*` or ` *` for "any arguments". The interpreter is one of
   `bash`, `sh`, `node`, `python3`. The script path is relative to the policy cwd, made only of letters, digits, `.`, `_`, `-` and `/`, with no `..`, no
   leading `/` or `~`, no dotfile segment. Anything else is refused: `cat`, `find`, `awk`, `cp`, `tee`, `source`, `.`, `busybox`, `env`, `command`,
-  `${IFS}`, `<(...)`, redirections, pipes, `;`, `&&`, quotes, backticks, `$(...)`, globs, extra fixed arguments, flags, other interpreters. When the
+  the shell variable `IFS`, process substitution, redirections, pipes, `;`, `&&`, quotes, backticks, `$(...)`, globs, extra fixed arguments, flags, other interpreters. When the
   script exists at load it must also be a real file inside the cwd (not a symlink), **not group- or world-writable and not owned by the bot's own uid**,
   and so must every directory between it and the cwd (otherwise the bot can rename another file over it). Every component of the path that exists is
   checked with `lstat` even when the script itself does not exist yet: a rule whose directory is a symlink, or whose chain leaves the cwd, is refused.
