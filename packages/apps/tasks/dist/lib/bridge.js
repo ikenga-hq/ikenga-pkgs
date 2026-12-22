@@ -20,16 +20,13 @@
 //
 // The host re-emits hostContext on theme change via onhostcontextchanged.
 
-// Use the bundled `app-with-deps` build — the default entry pulls
-// `zod/v4` as a peer-via-esm.sh and dependency resolution sometimes
-// produces a Zod build missing `.custom()`. The bundled variant
-// inlines its deps so it works regardless of esm.sh's resolver state.
+// The SDK comes from the vendored third-party.js (see build-third-party.mjs).
 // NOTE: we deliberately do NOT import the SDK's applyDocumentTheme /
 // applyHostStyleVariables / applyHostFonts helpers. Theme is owned by app.js's
 // parent-<html> mirror (the artifact pattern). applyDocumentTheme in particular
 // clobbers our workspace `data-theme` (A/B/C) with 'light'|'dark', breaking the
 // bundled @ikenga/tokens palette — so the bridge stays out of theming entirely.
-import { App } from 'https://esm.sh/@modelcontextprotocol/ext-apps@1.7.1/app-with-deps';
+import { App } from './third-party.js';
 import { PKG_ID, LOG_TAG } from './pkg-id.js';
 
 let app = null;

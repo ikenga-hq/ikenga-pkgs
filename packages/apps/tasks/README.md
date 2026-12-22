@@ -4,7 +4,7 @@ Ikenga pkg: a task workspace for your own work. Five views over one local
 `tasks` table: **Tasks** (the list), **Agenda** (today on a time rail),
 **Triage** (backlog health), **Sweeper** (close proposals) and **Done**.
 A multi-file iframe pkg with **no build step for the app itself**. React 19 +
-htm + TanStack Query, loaded from esm.sh.
+htm + TanStack Query, shipped inside the package.
 
 | | |
 |---|---|
@@ -22,9 +22,9 @@ Everything is read from and written to the local database through the shell's
 creates the three tables empty on first run, so a fresh install starts with
 **No tasks yet** and a **New task** button.
 
-The interface libraries (React, htm, TanStack Query) load from
-[esm.sh](https://esm.sh) when the pane opens, so the pane needs an internet
-connection to start. Your tasks never go there.
+The interface libraries (React, htm, TanStack Query) ship inside the package at
+exact versions, so the pane opens without an internet connection. Their licences
+are in `dist/THIRD-PARTY-NOTICES.txt`.
 
 ## Creating tasks
 
@@ -99,7 +99,8 @@ tasks/
     │   ├── queries.js        # list/detail/triage/total queries + create/update/reassign writes
     │   ├── query-keys.js     # TanStack cache keys
     │   ├── shared.js         # grouping, agenda and triage helpers, label helpers
-    │   └── esm-sh.d.ts       # dev-only ambient decls for the esm.sh URL imports
+    │   ├── third-party.js    # React, htm, TanStack Query, MCP Apps SDK (generated)
+    │   └── third-party.d.ts  # dev-only types for it
     └── features/tasks/
         ├── tasks-view.js     # list + filters + master/detail split + view switching
         ├── task-row.js · task-detail-pane.js · create-task-form.js · empty-state.js
@@ -133,6 +134,6 @@ what installs.)
 
 ## CSP
 
-`manifest.json` declares `ui.csp` overrides allowing `https://esm.sh` for
-scripts, styles, fonts and connections (the interface libraries). There is no
-other network access.
+`manifest.json` still lists `https://esm.sh` in `ui.csp` and `permissions.net`
+from when the interface libraries were loaded from there. Nothing uses it any
+more, and there is no other network access.
