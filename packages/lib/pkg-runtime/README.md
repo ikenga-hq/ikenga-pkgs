@@ -37,7 +37,7 @@ opens offline and runs the exact versions in `pnpm-lock.yaml`.
   rebuilds the file and every pkg that ships it, and writes the changeset. Do the
   same on a Dependabot branch: its CI stays red until the result is committed.
 - **Known vulnerabilities:** `pnpm third-party:audit` checks only the libraries in
-  the file. It also runs every night (`third-party-audit.yml`).
+  the file. Run it by hand, for example before a release.
 - **Notices** are generated from the packages the bundler put in the file. The build
   fails on a package without a licence file, or with a licence that is not on the
   list in `build-third-party.mjs`.

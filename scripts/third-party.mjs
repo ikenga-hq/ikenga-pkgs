@@ -9,7 +9,8 @@
  *                             write a changeset for those pkgs.
  *   pnpm third-party:audit    fail if a library in the file has a known
  *                             vulnerability. Only those libraries: the rest of
- *                             the workspace is out of scope here.
+ *                             the workspace is out of scope here. Run it by
+ *                             hand, not in CI.
  */
 import { execFileSync, spawnSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
@@ -113,14 +114,9 @@ function audit() {
     console.log(`✓ No known vulnerabilities in the ${versions.size} bundled libraries.`);
     return;
   }
-  // CI logs of a public repository are public: keep the details for a local run.
-  if (process.env.CI) {
-    console.error('✗ A bundled library needs attention. Run `pnpm third-party:audit` locally for details.');
-  } else {
-    for (const a of found) {
-      console.error(`✗ ${a.module_name} ${versions.get(a.module_name)} (${a.severity}): ${a.title}`);
-      console.error(`    fixed in ${a.patched_versions}  ${a.url}`);
-    }
+  for (const a of found) {
+    console.error(`✗ ${a.module_name} ${versions.get(a.module_name)} (${a.severity}): ${a.title}`);
+    console.error(`    fixed in ${a.patched_versions}  ${a.url}`);
   }
   process.exit(1);
 }
