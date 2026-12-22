@@ -18,11 +18,12 @@ import {
 } from '../../lib/bridge.js';
 import { BrandIcon, brandTitle } from '../../lib/brand-icons.js';
 import {
-  buildInbox, normalizeRow, applyFilter, sortItems, sectionize, facetCounts, buildPatch, approveBlockReason,
+  buildInbox, normalizeRow, applyFilter, sortItems, sectionize, facetCounts, buildPatch, approveBlockReason, approvalTargets, bulkSummary,
   consequence, recipientLabel, displayStatus, urgencyOf, allImages, destinationsOf, isApprovable,
   textForPlatform, hashtagsIn, addHashtag, removeHashtag, editCaps, proposedAttachments, attachmentName, attEq, fixtureRows, EMPTY_FILTER, KINDS, KIND_LABEL, PROVIDERS, PROVIDER_LABEL,
   PLATFORMS, PLATFORM_LABEL, PLATFORM_CAPS, SORTS, ACTIVE_STATUSES,
 } from '../../lib/inbox-model.js';
+import { createApprovalQueue } from '../../lib/approval-queue.js';
 import { newsletterHistorySignals } from '../../lib/derive.js';
 import { ThumbStrip, Lightbox, MediaEditor, PlatformPreview, InlineImages, Img } from './inbox-media.js';
 // Shared detail parts that predate the redesign (CRM panel, quality scorecards,
@@ -120,30 +121,34 @@ export function useInbox(standalone) {
   });
 }
 
-// ─── Multi-draft undo ─────────────────────────────────────────────────────────
-// Approve ARMS a countdown; nothing is written until it elapses. One window at
-// a time — arming a new one FLUSHES (commits) the pending one rather than
-// silently dropping it, so an operator never believes something was approved
-// that wasn't.
+// ─── Approvals ────────────────────────────────────────────────────────────────
+// Saving, the countdown with Undo, and the check before sending live in
+// lib/approval-queue.js. One queue per page, so it survives switching tabs.
 
-function useUndo() {
-  const [st, setSt] = useState(null); // { ids, label, left, fire }
-  const ref = useRef(null);
-  ref.current = st;
-  useEffect(() => {
-    if (!st) return;
-    if (st.left <= 0) { const f = st.fire; setSt(null); f(); return; }
-    const t = setTimeout(() => setSt((s) => (s ? { ...s, left: s.left - 1 } : null)), 1000);
-    return () => clearTimeout(t);
-  }, [st]);
-  const arm = useCallback((ids, label, ms, fire) => {
-    const prev = ref.current;
-    if (prev) prev.fire();
-    setSt({ ids, label, left: Math.max(1, Math.round((ms ?? 10_000) / 1000)), fire });
-  }, []);
-  const cancel = useCallback(() => setSt(null), []);
-  const flush = useCallback(() => { const p = ref.current; if (p) { setSt(null); p.fire(); } }, []);
-  return { state: st, arm, cancel, flush, isArmed: (id) => !!st?.ids.includes(id) };
+const queue = createApprovalQueue({
+  readRows: () => fetchInboxRows(),
+  update: hostPaActionsUpdate,
+  commit: hostPaActionsCommit,
+  reject: hostPaActionsReject,
+});
+
+export function useApprovalQueue() {
+  const [, render] = useState(0);
+  useEffect(() => queue.subscribe(() => render((n) => n + 1)), []);
+  return queue.getState();
+}
+
+/** The running countdown. Shown on every Outbox tab, so Undo is always in reach. */
+export function UndoBar({ onUndo }) {
+  const { pending } = useApprovalQueue();
+  if (!pending) return null;
+  return html`
+    <div class="ibx-undo" role="status" aria-live="polite">
+      <span class="ibx-undo-ring" style=${{ '--p': pending.left / 10 }}>${pending.left}</span>
+      <span>Sending ${pending.label} in <b>${pending.left}s</b></span>
+      <button type="button" class="ibx-btn" onClick=${() => { const r = queue.undo(); onUndo?.(r); }}>Undo <${Kbd}>U</${Kbd}></button>
+      <button type="button" class="ibx-btn is-ghost" onClick=${() => queue.flush()} title="Skip the countdown">Send now</button>
+    </div>`;
 }
 
 // ─── Small parts ──────────────────────────────────────────────────────────────
@@ -244,7 +249,7 @@ function FacetBar({ filter, setFilter, counts, sort, setSort, searchRef }) {
 
 // ─── List row ─────────────────────────────────────────────────────────────────
 
-function Row({ item, selected, checked, onPick, onCheck, undoLeft, error, onOpenImage, now }) {
+function Row({ item, selected, checked, onPick, onCheck, undoLeft, error, onOpenImage, now, leftOut, unsaved }) {
   const st = displayStatus(item, now);
   const imgs = allImages(item);
   const snippet = String(item.kind === 'newsletter' ? item.body.replace(/<[^>]+>/g, ' ') : item.body).replace(/\s+/g, ' ').trim().slice(0, 140);
@@ -269,7 +274,8 @@ function Row({ item, selected, checked, onPick, onCheck, undoLeft, error, onOpen
         ${snippet && (item.kind !== 'social' || item.subject) ? html`<div class="ibx-row-snip">${snippet}</div>` : null}
         <div class="ibx-row-foot">
           <${DestMarks} item=${item} size=${12} />
-          ${item.edited && st !== 'failed' ? html`<${Chip} tone="warn">edited</${Chip}>` : null}
+          ${leftOut.map((p) => html`<${Chip} key=${p} tone="warn" title=${`Approving won't post this to ${PLATFORM_LABEL[p]}`}>not ${PLATFORM_LABEL[p]}</${Chip}>`)}
+          ${unsaved ? html`<${Chip} tone="warn" title="Saved when you approve it">unsaved</${Chip}>` : item.edited && st !== 'failed' ? html`<${Chip} tone="warn">edited</${Chip}>` : null}
           ${item.sequence ? html`<${Chip} icon="git-branch">${item.sequence.step ?? '?'}/${item.sequence.total ?? '?'}</${Chip}>` : null}
           ${item.cold ? html`<${Chip} tone="warn" title="Cold sender — reputational risk">cold</${Chip}>` : null}
           ${item.outreach?.send_rank != null ? html`<${Chip}>#${item.outreach.send_rank}${item.outreach.assignee ? ` · ${item.outreach.assignee}` : ''}</${Chip}>` : null}
@@ -321,14 +327,14 @@ function WhenField({ item, value, onChange, readOnly, now }) {
 
 // ─── Social: platform scope + include toggles ─────────────────────────────────
 
-function PlatformToggles({ item, excluded, setExcluded, readOnly }) {
+function PlatformToggles({ item, excluded, readOnly }) {
   return html`<span class="ibx-plat-toggles">
     ${item.siblings.map((s) => {
       const off = excluded.has(s.id);
       return html`<button key=${s.id} type="button" disabled=${readOnly || !isApprovable({ ...item, status: s.status })}
         class=${cn('ibx-plat-toggle', { 'is-off': off, 'is-failed': s.status === 'failed' })} aria-pressed=${!off}
         title=${off ? `Include ${PLATFORM_LABEL[s.platform]}` : `Exclude ${PLATFORM_LABEL[s.platform]} (won't post there)`}
-        onClick=${() => { const n = new Set(excluded); off ? n.delete(s.id) : n.add(s.id); setExcluded(n); }}>
+        onClick=${() => queue.toggleExcluded(s.id)}>
         <${BrandIcon} name=${s.platform} size=${13} tint=${!off} />${PLATFORM_LABEL[s.platform]}${off ? html`<span class="ibx-muted"> · off</span>` : null}
       </button>`;
     })}
@@ -420,8 +426,9 @@ function initialDraft(it) {
 }
 
 /** Patches to persist per row id. Social: each sibling gets its own body;
- *  shared fields (hashtags, images, first comment, schedule) go to all. */
-function patchesFor(it, d, { approve = false } = {}) {
+ *  shared fields (hashtags, images, first comment, schedule) go to all, or to
+ *  the rows in `only`. */
+function patchesFor(it, d, { approve = false, only = null } = {}) {
   const out = {};
   if (it.kind !== 'social') {
     const caps = editCaps(it);
@@ -448,6 +455,7 @@ function patchesFor(it, d, { approve = false } = {}) {
     ...(caps.schedule.edit ? { scheduledAt: d.scheduledAt } : {}),
   });
   for (const s of it.siblings) {
+    if (only && !only.includes(s.id)) continue;
     if (s.sourceBound && s.thread) continue; // not editable this round (D-15)
     const p = { ...shared };
     if (s.sourceBound && s.platform === 'x') delete p.firstComment; // X has no first comment
@@ -539,9 +547,10 @@ function BodyEditor({ value, onChange, onBlur, editorRef, minHeight = 200, place
     onInput=${(e) => onChange(e.target.value)} onBlur=${onBlur} style=${{ overflow: 'hidden', resize: 'none' }}></textarea>`;
 }
 
-function InboxDetail({ item, pos, total, onNav, ctl, now, standalone, inShare, error, undo, api, onViewSequence, openImages }) {
-  const [draft, setDraft] = useState(() => initialDraft(item));
-  const [excluded, setExcluded] = useState(() => new Set());
+function InboxDetail({ item, pos, total, onNav, ctl, now, standalone, inShare, error, approvals, api, onViewSequence, openImages }) {
+  // Unsaved edits are kept by the queue, so they survive looking at another draft.
+  const [draft, setDraft] = useState(() => queue.getEdit(item.id) ?? initialDraft(item));
+  const { excluded } = approvals;
   const [scope, setScope] = useState('all'); // social edit scope: 'all' | sibling row id
   const [panel, setPanel] = useState(null); // 'reject' | null
   const [nlMode, setNlMode] = useState('preview'); // newsletter: preview | edit
@@ -558,19 +567,22 @@ function InboxDetail({ item, pos, total, onNav, ctl, now, standalone, inShare, e
     const dirtyNow = Object.keys(patchesFor(prev, draft)).length > 0;
     if (prev.id !== item.id || !dirtyNow) setDraft(initialDraft(item));
     if (prev.id !== item.id) {
-      setExcluded(new Set()); setScope('all'); setPanel(null); setPvPlat(null); setSaveState({ state: 'idle' });
+      setScope('all'); setPanel(null); setPvPlat(null); setSaveState({ state: 'idle' });
       setNlMode('preview'); setEmailMode(item.bodyFormat === 'html' ? 'preview' : 'edit');
     }
     loadedRef.current = item;
   }, [item]);
 
-  const readOnly = !isApprovable(item) || undo.isArmed(item.id);
+  const armed = queue.isArmed(item.id);
+  const preparing = queue.isPreparing(item.id);
+  const readOnly = !isApprovable(item) || armed || preparing;
   const patches = patchesFor(item, draft);
   const dirty = Object.keys(patches).length > 0;
+  useEffect(() => { queue.setEdit(item.id, dirty ? draft : null); }, [item.id, draft, dirty]);
   const set = (k) => (v) => setDraft((d) => ({ ...d, [k]: v }));
 
-  const save = useCallback(async ({ approve = false } = {}) => {
-    const ps = patchesFor(loadedRef.current, draft, { approve });
+  const save = useCallback(async () => {
+    const ps = patchesFor(loadedRef.current, draft);
     if (!Object.keys(ps).length) return true;
     if (standalone) { setSaveState({ state: 'saved', at: Date.now(), note: 'preview only — not persisted' }); return true; }
     setSaveState({ state: 'saving' });
@@ -588,14 +600,11 @@ function InboxDetail({ item, pos, total, onNav, ctl, now, standalone, inShare, e
   const caps = editCaps(item);
   const socialLive = { bodies: draft.bodies, images: draft.images, excluded };
   const blocked = approveBlockReason(item, socialLive);
-  const activeIds = item.kind === 'social' ? item.siblings.filter((s) => !excluded.has(s.id) && isApprovable({ ...item, status: s.status })).map((s) => s.id) : [item.id];
-  const excludedIds = item.kind === 'social' ? item.siblings.filter((s) => excluded.has(s.id)).map((s) => s.id) : [];
 
-  const approve = useCallback(async () => {
-    if (blocked || undo.isArmed(item.id)) return;
-    if (!(await save({ approve: true }))) return;
-    api.approve(item, activeIds, excludedIds);
-  }, [blocked, save, api, item, activeIds.join(','), excludedIds.join(',')]);
+  const approve = useCallback(() => {
+    if (blocked || readOnly) return;
+    api.approve(item, draft);
+  }, [blocked, readOnly, api, item, draft]);
 
   const reject = (reason) => { setPanel(null); api.reject(item, item.ids, reason); };
 
@@ -618,7 +627,6 @@ function InboxDetail({ item, pos, total, onNav, ctl, now, standalone, inShare, e
   ).catch(() => {});
 
   const st = displayStatus(item, now);
-  const armed = undo.isArmed(item.id);
   const editBodyId = item.kind === 'social' ? (scope === 'all' ? item.id : scope) : item.id;
   const socialBody = draft.bodies[editBodyId] ?? '';
   const setSocialBody = (v) => setDraft((d) => {
@@ -640,7 +648,7 @@ function InboxDetail({ item, pos, total, onNav, ctl, now, standalone, inShare, e
         <${KindMark} kind=${item.kind} />
         <span class="ibx-detail-kind">${KIND_LABEL[item.kind]}${item.kind === 'newsletter' && item.newsletterType === 'investor_update' ? ' · investor update' : ''}${item.emailGroup === 'reply' ? ' · reply' : ''}</span>
         <${DestMarks} item=${item} size=${14} tint=${true} />
-        <${StatusPill} status=${st} armed=${armed} left=${undo.state?.left} />
+        <${StatusPill} status=${st} armed=${armed} left=${approvals.pending?.left} />
         ${dirty ? html`<${Chip} tone="warn">unsaved edits</${Chip}>` : item.edited && st !== 'edited' ? html`<${Chip} tone="warn">edited</${Chip}>` : null}
         <span class="ibx-spacer"></span>
         <span class="ibx-nav">
@@ -665,7 +673,7 @@ function InboxDetail({ item, pos, total, onNav, ctl, now, standalone, inShare, e
 
         <dl class="ibx-env">
           <dt>${item.kind === 'social' ? 'Posts to' : 'To'}</dt>
-          <dd>${item.kind === 'social' ? html`<${PlatformToggles} item=${item} excluded=${excluded} setExcluded=${setExcluded} readOnly=${readOnly} />` : html`<${Recipients} item=${item} />`}</dd>
+          <dd>${item.kind === 'social' ? html`<${PlatformToggles} item=${item} excluded=${excluded} readOnly=${readOnly} />` : html`<${Recipients} item=${item} />`}</dd>
           ${item.kind !== 'social' ? html`<dt>From</dt><dd>
             <b>${item.sender ?? '—'}</b> <span class="ibx-muted">via</span> <span class="ibx-via"><${BrandIcon} name=${item.provider} size=${12} /> ${PROVIDER_LABEL[item.provider] ?? item.provider}</span>
             ${item.cold ? html` <${Chip} tone="warn" title="This sender domain is used for cold outreach — reputational risk">cold sender</${Chip}>` : null}
@@ -783,8 +791,8 @@ function InboxDetail({ item, pos, total, onNav, ctl, now, standalone, inShare, e
 
       <footer class="ibx-footer">
         <div class="ibx-consequence" title="What approving does">
-          ${isApprovable(item) && !armed ? html`<${Icon} name="send" size=${12} /> ${consequence({ ...item, platforms: item.kind === 'social' ? item.siblings.filter((s) => !excluded.has(s.id)).map((s) => s.platform) : item.platforms }, { when: draft.scheduledAt == null || draft.scheduledAt < now ? 'now' : fmtWhen(draft.scheduledAt, now), attachments: caps.attachments.edit ? draft.attachments.length : 0 })}`
-            : armed ? html`<${Icon} name="clock" size=${12} /> Sending in ${undo.state?.left}s — undo from the bar below` : null}
+          ${isApprovable(item) && !armed ? html`<${Icon} name="send" size=${12} /> ${consequence({ ...item, platforms: item.kind === 'social' ? approvalTargets(item, excluded).platforms : item.platforms }, { when: draft.scheduledAt == null || draft.scheduledAt < now ? 'now' : fmtWhen(draft.scheduledAt, now), attachments: caps.attachments.edit ? draft.attachments.length : 0 })}`
+            : armed ? html`<${Icon} name="clock" size=${12} /> Sending in ${approvals.pending?.left}s — undo from the bar below` : null}
           <span class="ibx-spacer"></span>
           <span class=${cn('ibx-save', `is-${saveState.state}`)}>
             ${saveState.state === 'saving' ? 'Saving…' : saveState.state === 'error' ? html`<span title=${saveState.message}>Not saved — ${saveState.message}</span>`
@@ -799,8 +807,8 @@ function InboxDetail({ item, pos, total, onNav, ctl, now, standalone, inShare, e
             ${item.status === 'committed' ? 'Cancel send' : 'Reject…'} <${Kbd}>R</${Kbd}></button>` : null}
           ${dirty && !readOnly ? html`<button type="button" class="ibx-btn" onClick=${save}>Save</button>` : null}
           ${item.status === 'failed' && !inShare ? html`<button type="button" class="ibx-btn is-primary" onClick=${() => api.retry(item, item.siblings.filter((s) => s.status === 'failed').map((s) => s.id))}><${Icon} name="rotate-ccw" size=${13} /> Retry send</button>`
-            : isApprovable(item) ? html`<button type="button" class="ibx-btn is-primary is-lg" disabled=${!!blocked || armed} title=${blocked ?? 'Approve (⌘↵)'} onClick=${approve}>
-                ${armed ? 'Sending…' : draft.scheduledAt != null && draft.scheduledAt > now ? 'Approve & schedule' : item.kind === 'sequence' ? 'Approve step' : 'Approve & send'} <${Kbd}>⌘↵</${Kbd}></button>`
+            : isApprovable(item) ? html`<button type="button" class="ibx-btn is-primary is-lg" disabled=${!!blocked || armed || preparing} title=${blocked ?? 'Approve (⌘↵)'} onClick=${approve}>
+                ${armed ? 'Sending…' : preparing ? 'Saving…' : draft.scheduledAt != null && draft.scheduledAt > now ? 'Approve & schedule' : item.kind === 'sequence' ? 'Approve step' : 'Approve & send'} <${Kbd}>⌘↵</${Kbd}></button>`
             : null}
         </div>
         ${blocked && isApprovable(item) && !armed ? html`<div class="ibx-blocked"><${Icon} name="alert-triangle" size=${12} /> ${blocked}</div>` : null}
@@ -818,15 +826,14 @@ export function InboxView({ standalone, facetPreset, onCounts, initialSelect }) 
   const [selId, setSelId] = useState(initialSelect ?? null);
   const [checked, setChecked] = useState(() => new Set());
   const [bulkReject, setBulkReject] = useState(false);
-  const [errors, setErrors] = useState({});
   const [lightbox, setLightbox] = useState(null);
   const [help, setHelp] = useState(false);
   const [now, setNow] = useState(Date.now());
-  const undo = useUndo();
+  const approvals = useApprovalQueue();
+  const { errors, excluded, pending } = approvals;
   const ctl = useRef(null);
   const searchRef = useRef(null);
   const listRef = useRef(null);
-  const rowsRef = useRef(new Map());
 
   useEffect(() => { const t = setInterval(() => setNow(Date.now()), 30_000); return () => clearInterval(t); }, []);
   // Sidebar / deep-link presets replace the facets (search text survives).
@@ -835,11 +842,6 @@ export function InboxView({ standalone, facetPreset, onCounts, initialSelect }) 
 
   const inShare = !!data?.inShare;
   const all = useMemo(() => buildInbox(data?.rows ?? []), [data]);
-  useEffect(() => {
-    const m = new Map();
-    for (const it of all) for (const s of it.siblings) m.set(s.id, s.host);
-    rowsRef.current = m;
-  }, [all]);
   const counts = useMemo(() => facetCounts(all, now), [all, now]);
   useEffect(() => { onCounts?.(counts); }, [counts]);
   const visible = useMemo(() => sortItems(applyFilter(all, filter, now), sort, now), [all, filter, sort, now]);
@@ -859,29 +861,27 @@ export function InboxView({ standalone, facetPreset, onCounts, initialSelect }) 
     await qc.invalidateQueries({ queryKey: ['inbox'] });
     for (const k of ['email', 'newsletter', 'sequences', 'social', 'counts', 'schedule', 'sent']) qc.invalidateQueries({ queryKey: [k] });
   }, [qc]);
-  const setErr = (id, e) => setErrors((p) => ({ ...p, [id]: String(e?.message ?? e) }));
-  const clearErr = (ids) => setErrors((p) => { const n = { ...p }; for (const id of ids) delete n[id]; return n; });
+  const setErr = (id, e) => queue.setErrors([id], e);
+  const clearErr = (ids) => queue.clearErrors(ids);
+  queue.setDeps({ standalone, onChange: refresh });
+  const selIdRef = useRef(null);
+  selIdRef.current = sel?.id ?? null;
 
-  const commitNow = useCallback(async (ids, rejectIds = []) => {
-    if (standalone) return;
-    for (const id of rejectIds) await hostPaActionsReject(id, 'Excluded platform').catch((e) => setErr(id, e));
-    for (const id of ids) {
-      const seen = inShare ? rowsRef.current.get(id) ?? undefined : undefined;
-      await hostPaActionsCommit(id, seen).catch((e) => setErr(id, e));
-    }
-    await refresh();
-  }, [standalone, inShare, refresh]);
+  /** What approving `item` sends, with the editor's content (`draft`) saved first. */
+  const toApprove = (item, draft) => {
+    const { sendIds, leaveOutIds, platforms } = approvalTargets(item, excluded);
+    return { item, sendIds, leaveOutIds, platforms, patches: patchesFor(item, draft, { approve: true, only: item.kind === 'social' ? sendIds : null }) };
+  };
 
   const api = useMemo(() => ({
     refresh,
     update: (id, patch) => hostPaActionsUpdate(id, patch),
-    approve: (item, ids, rejectIds = []) => {
-      clearErr(item.ids);
+    approve: async (item, draft) => {
       const label = item.subject || recipientLabel(item);
-      undo.arm([...ids, item.id], `“${label.slice(0, 60)}”`, item.undoMs, () => commitNow(ids, rejectIds));
-      // Move on to the next draft — the armed one keeps its countdown in the bar.
       const next = flat[flat.indexOf(item) + 1] ?? flat[flat.indexOf(item) - 1];
-      if (next) setSelId(next.id);
+      const armed = await queue.approve([toApprove(item, draft)], { label: `“${label.slice(0, 60)}”`, ms: item.undoMs });
+      // Move on to the next draft — the armed one keeps its countdown in the bar.
+      if (armed && next && selIdRef.current === item.id) setSelId(next.id);
     },
     reject: async (item, ids, reason) => {
       clearErr(ids);
@@ -895,17 +895,27 @@ export function InboxView({ standalone, facetPreset, onCounts, initialSelect }) 
       for (const id of ids) await hostPaActionsRetry(id).catch((e) => setErr(id, e));
       await refresh();
     },
-  }), [refresh, commitNow, flat, standalone]);
+  }), [refresh, flat, standalone, excluded]);
 
   // ── bulk ──
   const checkedItems = flat.filter((i) => checked.has(i.id));
-  const bulkApprovable = checkedItems.filter((i) => isApprovable(i) && !i.outreach && !approveBlockReason(i));
+  const draftOf = (i) => queue.getEdit(i.id) ?? initialDraft(i);
+  const bulkApprovable = checkedItems.filter((i) => {
+    const d = draftOf(i);
+    return isApprovable(i) && !i.outreach && !queue.isArmed(i.id) && !queue.isPreparing(i.id)
+      && !approveBlockReason(i, { bodies: d.bodies, images: d.images, excluded });
+  });
+  const bulk = bulkSummary(bulkApprovable, excluded);
   const toggleCheck = (id) => setChecked((p) => { const n = new Set(p); n.has(id) ? n.delete(id) : n.add(id); return n; });
   const bulkApprove = () => {
-    const ids = bulkApprovable.flatMap((i) => i.ids);
-    undo.arm(ids, `${bulkApprovable.length} drafts`, 10_000, () => commitNow(ids));
+    const restore = [...checked];
     setChecked(new Set());
+    queue.approve(bulkApprovable.map((i) => toApprove(i, draftOf(i))), {
+      label: (ready) => `${ready.length} draft${ready.length === 1 ? '' : 's'} (${bulkSummary(ready.map((d) => d.item), excluded).sends})`,
+      restore,
+    });
   };
+  const restoreSelection = (ids) => { if (ids?.length) setChecked(new Set(ids)); };
   const doBulkReject = async (reason) => {
     setBulkReject(false);
     const items = checkedItems;
@@ -937,12 +947,12 @@ export function InboxView({ standalone, facetPreset, onCounts, initialSelect }) 
       else if (e.key === '/') { e.preventDefault(); searchRef.current?.focus(); }
       else if (e.key === 'r') { e.preventDefault(); ctl.current?.openReject(); }
       else if (e.key === 'e') { e.preventDefault(); ctl.current?.focusEditor(); }
-      else if (e.key === 'u' && undo.state) { e.preventDefault(); undo.cancel(); }
+      else if (e.key === 'u' && pending) { e.preventDefault(); restoreSelection(queue.undo()); }
       else if (e.key === '?') { e.preventDefault(); sh((h) => !h); }
     };
     document.addEventListener('keydown', onKey);
     return () => document.removeEventListener('keydown', onKey);
-  }, [undo.state]);
+  }, [pending]);
 
   const openImages = (images, index = 0, onChange) => setLightbox({ images, index, onChange: onChange || null });
   const workerIdle = all.filter((i) => i.status === 'committed' && i.committedAt && now - i.committedAt > WORKER_IDLE_MS && (i.scheduledAt == null || i.scheduledAt < now));
@@ -969,6 +979,11 @@ export function InboxView({ standalone, facetPreset, onCounts, initialSelect }) 
             <button type="button" class="ibx-btn is-danger-ghost" onClick=${() => setBulkReject(true)}>Reject…</button>
             <button type="button" class="ibx-btn is-ghost" onClick=${() => setChecked(new Set())}>Clear</button>
           </div>
+          <div class="ibx-bulk-what" role="status">
+            ${bulkApprovable.length ? html`Approving sends ${bulkApprovable.length} draft${bulkApprovable.length === 1 ? '' : 's'}: <b>${bulk.sends}</b>.` : 'None of these can be approved here.'}
+            ${bulk.leavesOut ? html` Leaves out <b>${bulk.leavesOut}</b>.` : null}
+            ${bulkApprovable.length && bulkApprovable.length < checked.size ? ` Skips ${checked.size - bulkApprovable.length}.` : null}
+          </div>
           ${bulkReject ? html`<div class="ibx-bulk-reject"><${RejectPanel} kind=${checkedItems[0]?.kind ?? 'email'} many=${checked.size} onConfirm=${doBulkReject} onCancel=${() => setBulkReject(false)} /></div>` : null}` : null}
         <div class="ibx-rows" role="listbox" aria-label="Drafts" ref=${listRef}>
           ${!all.length ? html`<div class="ibx-empty"><${Icon} name="check-check" size=${28} /><b>Outbox is clear</b><span>Nothing is waiting for your approval. New drafts from your agents land here.</span></div>`
@@ -978,7 +993,8 @@ export function InboxView({ standalone, facetPreset, onCounts, initialSelect }) 
                 <div class="ibx-section-title"><span>${s.label}</span><span class="ibx-muted">${s.items.length}</span></div>
                 ${s.items.map((it) => html`<${Row} key=${it.id} item=${it} now=${now} selected=${sel?.id === it.id} checked=${checked.has(it.id)}
                   onPick=${setSelId} onCheck=${toggleCheck} error=${it.ids.map((id) => errors[id]).find(Boolean)}
-                  undoLeft=${undo.isArmed(it.id) ? undo.state.left : null} onOpenImage=${openImages} />`)}
+                  undoLeft=${queue.isArmed(it.id) ? pending.left : null} onOpenImage=${openImages}
+                  leftOut=${approvalTargets(it, excluded).leftOut} unsaved=${approvals.unsaved.has(it.id)} />`)}
               </div>`)}
         </div>
         <div class="ibx-list-foot">
@@ -990,18 +1006,12 @@ export function InboxView({ standalone, facetPreset, onCounts, initialSelect }) 
 
       <div class="ibx-detail-wrap">
         ${sel ? html`<${InboxDetail} key=${sel.id} item=${sel} pos=${pos} total=${flat.length} onNav=${nav} ctl=${ctl} now=${now}
-            standalone=${standalone} inShare=${inShare} error=${sel.ids.map((id) => errors[id]).find(Boolean)} undo=${undo} api=${api}
+            standalone=${standalone} inShare=${inShare} error=${sel.ids.map((id) => errors[id]).find(Boolean)} approvals=${approvals} api=${api}
             onViewSequence=${(name) => setFilter({ ...EMPTY_FILTER, sequence: name })} openImages=${openImages} />`
           : html`<div class="ibx-empty is-detail"><${Icon} name="inbox" size=${28} /><span>${all.length ? 'Select a draft to review' : 'All caught up'}</span></div>`}
       </div>
 
-      ${undo.state ? html`
-        <div class="ibx-undo" role="status" aria-live="polite">
-          <span class="ibx-undo-ring" style=${{ '--p': undo.state.left / 10 }}>${undo.state.left}</span>
-          <span>Sending ${undo.state.label} in <b>${undo.state.left}s</b></span>
-          <button type="button" class="ibx-btn" onClick=${undo.cancel}>Undo <${Kbd}>U</${Kbd}></button>
-          <button type="button" class="ibx-btn is-ghost" onClick=${undo.flush} title="Skip the countdown">Send now</button>
-        </div>` : null}
+      <${UndoBar} onUndo=${restoreSelection} />
 
       ${help ? html`
         <div class="ibx-help" role="dialog" aria-label="Keyboard shortcuts" onClick=${() => setHelp(false)}>

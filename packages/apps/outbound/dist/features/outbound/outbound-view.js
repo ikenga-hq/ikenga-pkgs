@@ -34,7 +34,7 @@ import {
   isStandalone,
   publishIykeState,
 } from '../../lib/bridge.js';
-import { InboxView, InboxScheduleList, RejectedList, useInbox } from '../inbox/inbox-view.js';
+import { InboxView, InboxScheduleList, RejectedList, UndoBar, useInbox } from '../inbox/inbox-view.js';
 import { buildInbox, facetCounts } from '../../lib/inbox-model.js';
 import {
   QUEUE_STATUSES,
@@ -2026,6 +2026,7 @@ export function OutboundView({ activeFeature }) {
         ${tab === 'inbox' ? html`<${InboxView} standalone=${standalone} facetPreset=${preset} initialSelect=${select} />`
           : tab === 'schedule' ? html`<${ScheduleBody} sub=${scheduleSub} standalone=${standalone} onOpen=${openInInbox} />`
           : html`<${SentBody} sub=${sentSub} standalone=${standalone} />`}
+        ${tab !== 'inbox' ? html`<${UndoBar} />` : null}
       </div>
     </div>
   `;
