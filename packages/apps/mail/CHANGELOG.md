@@ -1,5 +1,17 @@
 # @ikenga/pkg-mail
 
+## 0.3.3
+
+### Patch Changes
+
+- [#256](https://github.com/ikenga-hq/ikenga-pkgs/pull/256) [`ef8e6c2`](https://github.com/ikenga-hq/ikenga-pkgs/commit/ef8e6c212b25a6932ac7c0e5e78e0f8055df49d1) Thanks [@nedjamez](https://github.com/nedjamez)! - The package opens without a network connection. React, ReactDOM, htm, TanStack Query and the MCP Apps SDK now ship inside it at exact versions, instead of being downloaded from a CDN each time the page opens. Their licence notices are in `dist/THIRD-PARTY-NOTICES.txt`.
+
+- [#256](https://github.com/ikenga-hq/ikenga-pkgs/pull/256) [`ef8e6c2`](https://github.com/ikenga-hq/ikenga-pkgs/commit/ef8e6c212b25a6932ac7c0e5e78e0f8055df49d1) Thanks [@nedjamez](https://github.com/nedjamez)! - The page no longer stays blank where browser storage is unavailable. It opens on the default view and does not remember the last one.
+
+- [#257](https://github.com/ikenga-hq/ikenga-pkgs/pull/257) [`cb8a063`](https://github.com/ikenga-hq/ikenga-pkgs/commit/cb8a063c0a6c5962e81c79be9d7fc37ebd11839c) Thanks [@nedjamez](https://github.com/nedjamez)! - Updates the bundled MCP SDK to 1.32.0 and React to 19.0.9.
+
+- [#260](https://github.com/ikenga-hq/ikenga-pkgs/pull/260) [`b0ffb02`](https://github.com/ikenga-hq/ikenga-pkgs/commit/b0ffb023947d114cec611eba824ed501c87aa865) Thanks [@nedjamez](https://github.com/nedjamez)! - Updates the bundled zod to 4.6.7.
+
 ## 0.3.2
 
 ### Patch Changes

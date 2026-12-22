@@ -1,7 +1,7 @@
 {
   "id": "com.ikenga.tasks",
   "name": "Tasks",
-  "version": "0.9.1",
+  "version": "0.9.2",
   "ikenga_api": "1",
   "kind": "embedded",
   "author": {
