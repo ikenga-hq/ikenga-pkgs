@@ -269,7 +269,7 @@ export function normalizeRow(rawRow) {
     // Original (pre-edit) values, so the editor can show "edited" and build minimal patches.
     original: { subject: item.subject ?? '', body: item.body ?? '' },
   };
-  it.siblings = [{ id: it.id, platform: it.platform, status: it.status, body: it.body, errorText: it.errorText, scheduledAt: it.scheduledAt, host: it.host, thread: media.kind === 'thread', sourceBound: it.sourceBound }];
+  it.siblings = [{ id: it.id, platform: it.platform, status: it.status, body: it.body, errorText: it.errorText, scheduledAt: it.scheduledAt, host: it.host, row: rawRow, thread: media.kind === 'thread', sourceBound: it.sourceBound }];
   return it;
 }
 
@@ -320,6 +320,34 @@ export function buildInbox(rows) {
 
 export const isApprovable = (it) =>
   !!it && (it.status === 'awaiting' || it.status === 'edited') && !it.ledgerApproval;
+
+/** Split a draft's rows into what an approval sends and what it leaves out
+ *  (`excluded`: row ids the reviewer switched off). */
+export function approvalTargets(it, excluded = new Set()) {
+  if (it.kind !== 'social') return { sendIds: isApprovable(it) ? [it.id] : [], leaveOutIds: [], platforms: [], leftOut: [] };
+  const out = it.siblings.filter((s) => excluded.has(s.id));
+  const send = it.siblings.filter((s) => !excluded.has(s.id) && isApprovable({ ...it, status: s.status }));
+  return { sendIds: send.map((s) => s.id), leaveOutIds: out.map((s) => s.id), platforms: send.map((s) => s.platform), leftOut: out.map((s) => s.platform) };
+}
+
+const tally = (names) => {
+  const n = new Map();
+  for (const x of names) n.set(x, (n.get(x) ?? 0) + 1);
+  return [...n].map(([k, c]) => (c > 1 ? `${k} ×${c}` : k)).join(', ');
+};
+
+/** What a bulk approval will do, in words: `{ sends, leavesOut }` (`leavesOut` null when nothing is). */
+export function bulkSummary(items, excluded = new Set()) {
+  const goes = [];
+  const out = [];
+  for (const it of items) {
+    if (it.kind !== 'social') { goes.push(KIND_LABEL[it.kind].toLowerCase()); continue; }
+    const t = approvalTargets(it, excluded);
+    goes.push(...t.platforms.map((p) => PLATFORM_LABEL[p] ?? p));
+    out.push(...t.leftOut.map((p) => PLATFORM_LABEL[p] ?? p));
+  }
+  return { sends: tally(goes), leavesOut: out.length ? tally(out) : null };
+}
 
 /** Why Approve is blocked (string) or null. Social checks need the editor
  *  state, so callers pass it: `live = { bodies: {rowId: text}, hashtags,

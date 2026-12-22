@@ -29,6 +29,9 @@ A single list of every draft that needs a decision, across all channels.
 - **Images.** Thumbnails on rows, a lightbox (reorder, remove, open), drag-to-reorder tiles, and attach by URL. Remote images need the manifest's `img-src https:`.
 - **Actions.**
   - Approve (⌘↵) with a 10 s undo window; bulk approve shares one window.
+    - Single and bulk approval take the same path (`approval-queue.js`): unsaved edits and the attachments shown are saved first, and left-out platforms are rejected. The bulk bar says what will be sent.
+    - Before sending, the drafts are read again. One that changed after it was approved is held back with an error.
+    - Approving another draft sends the pending one at once. Switching tabs keeps the countdown; closing the page ends it, and nothing is approved.
   - Reject with saved reasons, Retry for failed sends, Reschedule, and Send to chat.
   - **Only what the sender sends is editable** (`editCaps` in `inbox-model.js`, mirroring the deployed `ikenga-sender`):
     - Email, sequence and newsletter drafts: subject, body and schedule. SMTP and Resend attach no images (shown read-only with a note). listmonk sends the preheader as a hidden preview block on HTML bodies. There is no A/B subject (listmonk has no native A/B test).
@@ -63,7 +66,8 @@ The shell deep-links `/outbox/{approvals,email,newsletter,social,sequences,sent}
 |---|---|
 | `dist/lib/inbox-model.js` | Pure view-model: row normalisation, fan-out grouping, media, urgency, facets, sort, edit patches, approve guards. Unit-tested. |
 | `dist/lib/brand-icons.js` | Monochrome destination marks (Simple Icons, CC0), inlined. |
-| `dist/features/inbox/inbox-view.js` | Inbox list and adaptive detail, undo, bulk, keyboard, schedule agenda, rejected list. |
+| `dist/lib/approval-queue.js` | From Approve to the send worker: save, countdown, re-check, commit. Unit-tested. |
+| `dist/features/inbox/inbox-view.js` | Inbox list and adaptive detail, bulk, keyboard, schedule agenda, rejected list. |
 | `dist/features/inbox/inbox-media.js` | Thumbnails, lightbox, media editor, per-platform previews. |
 | `dist/features/outbound/outbound-view.js` | Frame (tabs, sidebar, deep-links), Schedule and Sent views, shared quality, CRM and newsletter parts. |
 | `dist/lib/derive.js` | `pa_action_drafts` → per-channel view-models for Schedule and Sent. |
