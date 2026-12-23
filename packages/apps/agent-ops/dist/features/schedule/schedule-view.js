@@ -103,6 +103,15 @@ function asView(v) {
  *  @returns {AgentOpsView|null} */
 function viewFromPath() {
   try {
+    // The shell injects the pane's sub-route here. The pkg frame now has an
+    // opaque origin (sandbox without allow-same-origin), so reading
+    // `window.parent.location` throws — this is the only path that still works
+    // in the shell. The `window.parent` branch below is kept for a standalone
+    // / same-origin embed (dev harness), where the global is absent.
+    const injected = window.__ikengaPkgRoute;
+    if (typeof injected === 'string') {
+      return asView(injected.replace(/^\/+/, '').replace(/\/+$/, ''));
+    }
     if (window.parent === window) return null;
     const path = window.parent.location.pathname;
     if (!path.startsWith(`${PKG_ROUTE_BASE}/`)) return null;

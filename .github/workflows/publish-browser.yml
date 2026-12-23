@@ -1,0 +1,87 @@
+name: Publish browser package (manual)
+
+# @ikenga/pkg-browser ships its own Playwright, which pnpm and changesets can't
+# pack (see packages/sidecars/playwright-browser/scripts/publish-flat.sh), so
+# release.yml leaves it out. Raise the version in its package.json and
+# manifest.json, merge that, then run this on main. It publishes only what is on
+# main, and does nothing when that version is on npm already.
+
+on:
+  workflow_dispatch:
+
+concurrency: publish-browser
+
+permissions:
+  contents: read
+  id-token: write
+
+jobs:
+  publish:
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    env:
+      PKG_DIR: packages/sidecars/playwright-browser
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          fetch-depth: 0
+
+      - uses: pnpm/action-setup@v4
+        with:
+          version: 9.12.3
+
+      - uses: actions/setup-node@v6
+        with:
+          node-version: 22
+          registry-url: "https://registry.npmjs.org"
+          cache: pnpm
+
+      - uses: oven-sh/setup-bun@v2
+        with:
+          bun-version: 1.3.6
+
+      - id: version
+        run: |
+          pkg=$(jq -r .version "$PKG_DIR/package.json")
+          manifest=$(jq -r .version "$PKG_DIR/manifest.json")
+          if [ "$pkg" != "$manifest" ]; then
+            echo "::error::package.json says $pkg, manifest.json says $manifest"
+            exit 1
+          fi
+          echo "version=$pkg" >> "$GITHUB_OUTPUT"
+          if npm view "@ikenga/pkg-browser@$pkg" version 2>/dev/null | grep -q .; then
+            echo "::notice::$pkg is on npm already"
+            echo "new=false" >> "$GITHUB_OUTPUT"
+          else
+            echo "new=true" >> "$GITHUB_OUTPUT"
+          fi
+
+      - run: pnpm install --frozen-lockfile
+
+      - run: pnpm --filter @ikenga/pkg-browser run typecheck
+      - run: pnpm --filter @ikenga/pkg-browser test
+
+      - name: Install minisign
+        run: sudo apt-get update && sudo apt-get install -y minisign
+
+      - name: Sign pkg manifests
+        env:
+          PUBLISHER_SIGNING_PRIVATE_KEY: ${{ secrets.PUBLISHER_SIGNING_PRIVATE_KEY }}
+          PUBLISHER_SIGNING_PUBLIC_KEY: ${{ secrets.PUBLISHER_SIGNING_PUBLIC_KEY }}
+          PUBLISHER_SIGNING_PASSWORD: ${{ secrets.PUBLISHER_SIGNING_PASSWORD }}
+        run: node scripts/sign-manifests.mjs
+
+      - name: Pack, check and publish
+        if: steps.version.outputs.new == 'true'
+        env:
+          PUBLISH: "1"
+          NPM_CONFIG_PROVENANCE: "true"
+          NODE_AUTH_TOKEN: ${{ secrets.NPM_TOKEN }}
+        run: bash "$PKG_DIR/scripts/publish-flat.sh"
+
+      - name: Next step
+        env:
+          VERSION: ${{ steps.version.outputs.version }}
+        run: |
+          echo "Once npm shows $VERSION, add it to the registry with \"Update registry (manual)\" and:" >> "$GITHUB_STEP_SUMMARY"
+          echo "[{\"name\":\"@ikenga/pkg-browser\",\"version\":\"$VERSION\"}]" >> "$GITHUB_STEP_SUMMARY"
