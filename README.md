@@ -60,7 +60,7 @@ npm drops an entry whose package isn't published within two days, so don't do it
 `--status` lists how each package was last published.
 
 A new package can't be trusted before it exists: publish its first version by hand.
-`@ikenga/pkg-browser` doesn't go through `release.yml`, and isn't covered here.
+`@ikenga/pkg-browser` goes through `publish-browser.yml` instead, still with the token.
 
 ## Registry
 
