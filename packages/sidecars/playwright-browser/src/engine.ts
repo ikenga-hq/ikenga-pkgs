@@ -144,6 +144,15 @@ const TAG_SCRIPT = `(() => {
   return { url: location.href, title: document.title, text: (document.body?.innerText || '').slice(0, 200), nodes };
 })()`;
 
+/** The environment to hand a launched Chrome / profile process: the sidecar's
+ *  own environment with the shell's shared secret stripped, so the browser (and
+ *  anything it spawns) never inherits it. */
+function childEnv(): NodeJS.ProcessEnv {
+  const e = { ...process.env };
+  delete e.IKENGA_PW_SECRET;
+  return e;
+}
+
 export class PlaywrightBrowserEngine {
   private sessions = new Map<string, Session>();
   private managedBrowser: BrowserContext | null = null;
@@ -168,6 +177,7 @@ export class PlaywrightBrowserEngine {
       context = await chromium.launchPersistentContext(profileDir, {
         channel: 'chrome',
         headless: resolveHeadless(input.headless),
+        env: childEnv(),
       });
       page = context.pages()[0] ?? (await context.newPage());
       await page.goto(input.url, { waitUntil: 'load' });
@@ -601,7 +611,7 @@ export class PlaywrightBrowserEngine {
       `--remote-allow-origins=${endpoint}`,
       `--user-data-dir=${dataDir}`,
     ];
-    const child = spawn(exe, args, { detached: true, stdio: 'ignore' });
+    const child = spawn(exe, args, { detached: true, stdio: 'ignore', env: childEnv() });
     child.unref();
 
     // Wait for the CDP port to come up (bounded). The first /json/version 200

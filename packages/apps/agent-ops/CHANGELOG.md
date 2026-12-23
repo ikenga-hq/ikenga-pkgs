@@ -1,5 +1,11 @@
 # @ikenga/pkg-agent-ops
 
+## 0.2.6
+
+### Patch Changes
+
+- [#265](https://github.com/ikenga-hq/ikenga-pkgs/pull/265) [`ce40496`](https://github.com/ikenga-hq/ikenga-pkgs/commit/ce40496e894f88647824d22580bd69f8b27a1623) Thanks [@nedjamez](https://github.com/nedjamez)! - Opening a link to one of its views works again in versions of Ikenga that give a package its own separate page.
+
 ## 0.2.5
 
 ### Patch Changes
