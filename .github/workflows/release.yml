@@ -70,6 +70,11 @@ jobs:
           PUBLISHER_SIGNING_PASSWORD: ${{ secrets.PUBLISHER_SIGNING_PASSWORD }}
         run: node scripts/sign-manifests.mjs
 
+      # npm trusted publishing needs npm 11.5.1; Node 22 brings 10. Installed
+      # here, after the build, so that nothing else runs on another npm.
+      - name: Install the npm that publishes
+        run: npm install -g npm@11.21.3
+
       - name: Create Release PR or publish
         id: changesets
         uses: changesets/action@v1
@@ -86,6 +91,9 @@ jobs:
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           NPM_CONFIG_PROVENANCE: "true"
+          # For packages npm doesn't trust this workflow with yet (README,
+          # "Publishing"): npm tries that first, then this. Goes, with
+          # `registry-url` above, once `trust-publishers.mjs --status` says so.
           NODE_AUTH_TOKEN: ${{ secrets.NPM_TOKEN }}
 
       - name: Update ikenga-registry
