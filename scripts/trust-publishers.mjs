@@ -7,6 +7,8 @@
  *   node scripts/trust-publishers.mjs @ikenga/pkg-x   # these packages
  *   node scripts/trust-publishers.mjs --status        # how each package was last published
  *
+ * A package that has a workflow of its own is named, before that workflow is run.
+ *
  * Run it on your own computer, signed in with `npm login`: npm asks for your
  * two-factor code, once if you choose to skip it for five minutes. npm drops an
  * entry whose package isn't published within two days, so run it right before
@@ -19,18 +21,21 @@ import { pathToFileURL } from 'node:url';
 const NPM = 'npm@11.21.3'; // `npm trust` needs 11.15
 const REPO = 'ikenga-hq/ikenga-pkgs';
 const VERSION_PR = 'changeset-release/main';
+/** Published by a workflow of their own instead of release.yml. */
+const OWN_WORKFLOW = { '@ikenga/pkg-browser': 'publish-browser.yml' };
 const REGISTRY = process.env.npm_config_registry ?? 'https://registry.npmjs.org/';
 
 const git = (...args) => execFileSync('git', args, { encoding: 'utf8' });
 
-/** The packages of `ref` that go to npm through release.yml. */
-export function published(ref, run = git) {
+/** The packages of `ref` that go to npm, `own` ones only when asked for. */
+export function published(ref, { own = false, run = git } = {}) {
   const files = run('ls-tree', '-r', '--name-only', ref, 'packages').split('\n');
   const ignored = new Set(JSON.parse(run('show', `${ref}:.changeset/config.json`)).ignore);
   return files
     .filter((f) => f.endsWith('/package.json'))
     .map((f) => JSON.parse(run('show', `${ref}:${f}`)))
-    .filter((p) => p.name && !p.private && !ignored.has(p.name))
+    .filter((p) => p.name && !p.private)
+    .filter((p) => (p.name in OWN_WORKFLOW ? own : !ignored.has(p.name)))
     .map(({ name, version }) => ({ name, version }));
 }
 
@@ -44,7 +49,7 @@ async function onNpm(name, version) {
 
 async function status() {
   git('fetch', '-q', 'origin', 'main');
-  const all = published('FETCH_HEAD');
+  const all = published('FETCH_HEAD', { own: true });
   const records = await Promise.all(all.map((p) => onNpm(p.name, p.version)));
   const how = (r) => (!r ? 'not on npm' : r._npmUser?.trustedPublisher ? 'trusted' : 'token');
   all.forEach((p, i) => console.log(`${how(records[i]).padEnd(11)} ${p.name}@${p.version}`));
@@ -64,11 +69,13 @@ async function main(args) {
   if (args.includes('--status')) return status();
   const names = args.length ? args : await waiting();
   if (!names.length) return console.log('No version PR with anything to publish.');
-  console.log(`Letting npm trust ${REPO} (release.yml) for:\n  ${names.join('\n  ')}\n`);
+  const workflow = (name) => OWN_WORKFLOW[name] ?? 'release.yml';
+  const list = names.map((n) => `${n} (${workflow(n)})`).join('\n  ');
+  console.log(`Letting npm trust ${REPO} for:\n  ${list}\n`);
   const failed = [];
   for (const [i, name] of names.entries()) {
     if (i) await sleep(2000); // as npm advises
-    const trust = ['trust', 'github', name, '--repo', REPO, '--file', 'release.yml'];
+    const trust = ['trust', 'github', name, '--repo', REPO, '--file', workflow(name)];
     const r = spawnSync('npx', ['-y', NPM, ...trust, '--allow-publish', '--yes'], {
       stdio: 'inherit',
       shell: process.platform === 'win32',
