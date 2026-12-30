@@ -71,11 +71,18 @@ jobs:
           PUBLISHER_SIGNING_PASSWORD: ${{ secrets.PUBLISHER_SIGNING_PASSWORD }}
         run: node scripts/sign-manifests.mjs
 
+      # As in release.yml: npm trusted publishing needs npm 11.5.1.
+      - name: Install the npm that publishes
+        if: steps.version.outputs.new == 'true'
+        run: npm install -g npm@11.21.3
+
       - name: Pack, check and publish
         if: steps.version.outputs.new == 'true'
         env:
           PUBLISH: "1"
           NPM_CONFIG_PROVENANCE: "true"
+          # Until npm trusts this workflow with the package (README,
+          # "Publishing"): npm tries that first, then this.
           NODE_AUTH_TOKEN: ${{ secrets.NPM_TOKEN }}
         run: bash "$PKG_DIR/scripts/publish-flat.sh"
 
