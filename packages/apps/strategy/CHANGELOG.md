@@ -1,5 +1,17 @@
 # @ikenga/pkg-strategy
 
+## 0.3.4
+
+### Patch Changes
+
+- [#268](https://github.com/ikenga-hq/ikenga-pkgs/pull/268) [`f3687f3`](https://github.com/ikenga-hq/ikenga-pkgs/commit/f3687f3555d42d623257e2b66105ad12bb9b98af) Thanks [@nedjamez](https://github.com/nedjamez)! - Updates the bundled third-party libraries:
+
+  - @modelcontextprotocol/ext-apps 1.7.1 → 1.7.5
+  - @modelcontextprotocol/sdk 1.32.0 → 1.32.2
+  - react 19.0.9 → 19.3.1
+  - react-dom 19.0.9 → 19.3.1
+  - scheduler 0.25.0 → 0.28.0
+
 ## 0.3.3
 
 ### Patch Changes
